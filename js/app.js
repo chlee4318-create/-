@@ -1,0 +1,2688 @@
+/* ============================================================
+   성경말씀노트 — Sermon Journal PWA
+   Vanilla JS · localStorage + IndexedDB · no build step
+   ============================================================ */
+(function () {
+  'use strict';
+
+  /* ------------------------------------------------------------
+     Constants
+  ------------------------------------------------------------ */
+  const K = {
+    notes: 'bmn.notes.v1',
+    hymns: 'bmn.hymns.v1',
+    readings: 'bmn.readings.v1',
+    prefs: 'bmn.prefs.v1'
+  };
+  const SERVICES = ['주일낮', '주일오후', '수요', '새벽', '기타'];
+  const VERSE_SIZES = [17, 19, 21, 23, 26];
+  const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
+
+  // 66 books — Korean names, abbreviations and common aliases (개역한글 order)
+  const BOOK_META = [
+    { id: 'gen', abbr: '창', name: '창세기', aliases: ['창', '창세', '창세기'] },
+    { id: 'exo', abbr: '출', name: '출애굽기', aliases: ['출', '출애굽', '출애굽기'] },
+    { id: 'lev', abbr: '레', name: '레위기', aliases: ['레', '레위', '레위기'] },
+    { id: 'num', abbr: '민', name: '민수기', aliases: ['민', '민수', '민수기'] },
+    { id: 'deu', abbr: '신', name: '신명기', aliases: ['신', '신명', '신명기'] },
+    { id: 'jos', abbr: '수', name: '여호수아', aliases: ['수', '여호수아'] },
+    { id: 'jdg', abbr: '삿', name: '사사기', aliases: ['삿', '사사', '사사기'] },
+    { id: 'rut', abbr: '룻', name: '룻기', aliases: ['룻', '룻기'] },
+    { id: '1sa', abbr: '삼상', name: '사무엘상', aliases: ['삼상', '사무엘상'] },
+    { id: '2sa', abbr: '삼하', name: '사무엘하', aliases: ['삼하', '사무엘하'] },
+    { id: '1ki', abbr: '왕상', name: '열왕기상', aliases: ['왕상', '열왕기상'] },
+    { id: '2ki', abbr: '왕하', name: '열왕기하', aliases: ['왕하', '열왕기하'] },
+    { id: '1ch', abbr: '대상', name: '역대상', aliases: ['대상', '역대상'] },
+    { id: '2ch', abbr: '대하', name: '역대하', aliases: ['대하', '역대하'] },
+    { id: 'ezr', abbr: '스', name: '에스라', aliases: ['스', '에스라'] },
+    { id: 'neh', abbr: '느', name: '느헤미야', aliases: ['느', '느헤미야'] },
+    { id: 'est', abbr: '에', name: '에스더', aliases: ['에', '에스더'] },
+    { id: 'job', abbr: '욥', name: '욥기', aliases: ['욥', '욥기'] },
+    { id: 'psa', abbr: '시', name: '시편', aliases: ['시', '시편'] },
+    { id: 'pro', abbr: '잠', name: '잠언', aliases: ['잠', '잠언'] },
+    { id: 'ecc', abbr: '전', name: '전도서', aliases: ['전', '전도', '전도서'] },
+    { id: 'sng', abbr: '아', name: '아가', aliases: ['아', '아가', '아가서'] },
+    { id: 'isa', abbr: '사', name: '이사야', aliases: ['사', '이사야'] },
+    { id: 'jer', abbr: '렘', name: '예레미야', aliases: ['렘', '예레미야'] },
+    { id: 'lam', abbr: '애', name: '예레미야애가', aliases: ['애', '애가', '예레미야애가'] },
+    { id: 'ezk', abbr: '겔', name: '에스겔', aliases: ['겔', '에스겔'] },
+    { id: 'dan', abbr: '단', name: '다니엘', aliases: ['단', '다니엘'] },
+    { id: 'hos', abbr: '호', name: '호세아', aliases: ['호', '호세아'] },
+    { id: 'jol', abbr: '욜', name: '요엘', aliases: ['욜', '요엘'] },
+    { id: 'amo', abbr: '암', name: '아모스', aliases: ['암', '아모스'] },
+    { id: 'oba', abbr: '옵', name: '오바댜', aliases: ['옵', '오바댜'] },
+    { id: 'jon', abbr: '욘', name: '요나', aliases: ['욘', '요나'] },
+    { id: 'mic', abbr: '미', name: '미가', aliases: ['미', '미가'] },
+    { id: 'nam', abbr: '나', name: '나훔', aliases: ['나', '나훔'] },
+    { id: 'hab', abbr: '합', name: '하박국', aliases: ['합', '하박국'] },
+    { id: 'zep', abbr: '습', name: '스바냐', aliases: ['습', '스바냐'] },
+    { id: 'hag', abbr: '학', name: '학개', aliases: ['학', '학개'] },
+    { id: 'zec', abbr: '슥', name: '스가랴', aliases: ['슥', '스가랴'] },
+    { id: 'mal', abbr: '말', name: '말라기', aliases: ['말', '말라기'] },
+    { id: 'mat', abbr: '마', name: '마태복음', aliases: ['마', '마태', '마태복음'] },
+    { id: 'mrk', abbr: '막', name: '마가복음', aliases: ['막', '마가', '마가복음'] },
+    { id: 'luk', abbr: '눅', name: '누가복음', aliases: ['눅', '누가', '누가복음'] },
+    { id: 'jhn', abbr: '요', name: '요한복음', aliases: ['요', '요한', '요한복음'] },
+    { id: 'act', abbr: '행', name: '사도행전', aliases: ['행', '사도행전'] },
+    { id: 'rom', abbr: '롬', name: '로마서', aliases: ['롬', '로마', '로마서'] },
+    { id: '1co', abbr: '고전', name: '고린도전서', aliases: ['고전', '고린도전서'] },
+    { id: '2co', abbr: '고후', name: '고린도후서', aliases: ['고후', '고린도후서'] },
+    { id: 'gal', abbr: '갈', name: '갈라디아서', aliases: ['갈', '갈라디아', '갈라디아서'] },
+    { id: 'eph', abbr: '엡', name: '에베소서', aliases: ['엡', '에베소', '에베소서'] },
+    { id: 'php', abbr: '빌', name: '빌립보서', aliases: ['빌', '빌립보', '빌립보서'] },
+    { id: 'col', abbr: '골', name: '골로새서', aliases: ['골', '골로새', '골로새서'] },
+    { id: '1th', abbr: '살전', name: '데살로니가전서', aliases: ['살전', '데살로니가전서'] },
+    { id: '2th', abbr: '살후', name: '데살로니가후서', aliases: ['살후', '데살로니가후서'] },
+    { id: '1ti', abbr: '딤전', name: '디모데전서', aliases: ['딤전', '디모데전서'] },
+    { id: '2ti', abbr: '딤후', name: '디모데후서', aliases: ['딤후', '디모데후서'] },
+    { id: 'tit', abbr: '딛', name: '디도서', aliases: ['딛', '디도', '디도서'] },
+    { id: 'phm', abbr: '몬', name: '빌레몬서', aliases: ['몬', '빌레몬', '빌레몬서'] },
+    { id: 'heb', abbr: '히', name: '히브리서', aliases: ['히', '히브리', '히브리서'] },
+    { id: 'jas', abbr: '약', name: '야고보서', aliases: ['약', '야고보', '야고보서'] },
+    { id: '1pe', abbr: '벧전', name: '베드로전서', aliases: ['벧전', '베드로전서'] },
+    { id: '2pe', abbr: '벧후', name: '베드로후서', aliases: ['벧후', '베드로후서'] },
+    { id: '1jn', abbr: '요일', name: '요한일서', aliases: ['요일', '요한일서', '요한1서'] },
+    { id: '2jn', abbr: '요이', name: '요한2서', aliases: ['요이', '요한이서', '요한2서'] },
+    { id: '3jn', abbr: '요삼', name: '요한3서', aliases: ['요삼', '요한삼서', '요한3서'] },
+    { id: 'jud', abbr: '유', name: '유다서', aliases: ['유', '유다', '유다서'] },
+    { id: 'rev', abbr: '계', name: '요한계시록', aliases: ['계', '계시', '계시록', '요한계시록'] }
+  ];
+
+  const ICONS = {
+    book: '<path d="M12 6.5C10.2 5.1 7.9 4.5 5 4.5v13c2.9 0 5.2.6 7 2 1.8-1.4 4.1-2 7-2v-13c-2.9 0-5.2.6-7 2Z"/><path d="M12 6.5v13"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4.5 4.5"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"/>',
+    moon: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/>',
+    trash: '<path d="M4 7h16"/><path d="M9 7V5h6v2"/><path d="M6.5 7l.8 12.5h9.4L17.5 7"/><path d="M10 11v5.5M14 11v5.5"/>',
+    edit: '<path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/>',
+    x: '<path d="M6 6l12 12M18 6 6 18"/>',
+    check: '<path d="m5 12.5 4.5 4.5L19 7"/>',
+    music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+    users: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 5.2a3.2 3.2 0 0 1 0 5.6"/><path d="M17.5 14.3c2.1.7 3.5 2.9 3.5 5.7"/>',
+    arrowRight: '<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>',
+    user: '<circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c.8-3.5 3.7-5.5 7.5-5.5s6.7 2 7.5 5.5"/>',
+    download: '<path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 19.5h16"/>',
+    upload: '<path d="M12 16V5"/><path d="m7.5 9.5 4.5-4.5 4.5 4.5"/><path d="M4 19.5h16"/>',
+    reset: '<path d="M4 4v5h5"/><path d="M5.3 15a8 8 0 1 0 .7-7.5L4 9"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5v.01"/>',
+    lock: '<rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    camera: '<path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.6l1.2-2h5.4l1.2 2h1.6A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5v-8Z"/><circle cx="12" cy="12.5" r="3.4"/>',
+    image: '<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="8.8" cy="9.8" r="1.6"/><path d="m4 17 4.7-4.4a1.5 1.5 0 0 1 2 0l3.2 3 1.7-1.5a1.5 1.5 0 0 1 2 0L20 16.5"/>',
+    chevronLeft: '<path d="m15 6-6 6 6 6"/>',
+    chevronRight: '<path d="m9 6 6 6-6 6"/>'
+  };
+
+  function icon(name, cls) {
+    return '<svg class="' + (cls || 'ic') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || '') + '</svg>';
+  }
+
+  /* ------------------------------------------------------------
+     Utilities
+  ------------------------------------------------------------ */
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+  const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+  const pad = n => String(n).padStart(2, '0');
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const uid = () => 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const todayISO = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+  const isNarrow = () => window.matchMedia('(max-width: 960px)').matches;
+
+  function fmtDateKR(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+    if (!m) return iso || '';
+    const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return m[1] + '년 ' + Number(m[2]) + '월 ' + Number(m[3]) + '일 ' + WEEK[dt.getDay()] + '요일';
+  }
+  function fmtDateShort(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+    if (!m) return iso || '날짜 선택';
+    return m[1] + '년 ' + Number(m[2]) + '월 ' + Number(m[3]) + '일';
+  }
+
+  function parseNumList(v) {
+    const seen = new Set(); const out = [];
+    String(v == null ? '' : v).split(/[^0-9]+/).forEach(s => {
+      if (!s) return;
+      const n = parseInt(s, 10);
+      if (n >= 1 && n <= 999) { const k = String(n); if (!seen.has(k)) { seen.add(k); out.push(k); } }
+    });
+    return out;
+  }
+
+  function loadJSON(key, fallback) {
+    try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : fallback; } catch (e) { return fallback; }
+  }
+  function saveJSON(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); return true; }
+    catch (e) { showToast('저장 공간이 부족해 저장하지 못했어요'); return false; }
+  }
+
+  /* IndexedDB — 'kv' (custom Bible JSON) + 'photos' (hymn / responsive reading photos) */
+  function idbOpen() {
+    return new Promise((resolve, reject) => {
+      try {
+        const req = indexedDB.open('bmn-db', 2);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+          if (!db.objectStoreNames.contains('photos')) {
+            const st = db.createObjectStore('photos', { keyPath: 'id' });
+            st.createIndex('kn', ['kind', 'number'], { unique: false });
+          }
+        };
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => resolve(req.result);
+      } catch (e) { reject(e); }
+    });
+  }
+  async function idbGet(key) {
+    const db = await idbOpen();
+    return new Promise((resolve, reject) => {
+      try {
+        const tx = db.transaction('kv', 'readonly');
+        const g = tx.objectStore('kv').get(key);
+        g.onsuccess = () => { db.close(); resolve(g.result || null); };
+        g.onerror = () => { db.close(); reject(g.error); };
+      } catch (e) { db.close(); reject(e); }
+    });
+  }
+  async function idbSet(key, val) {
+    const db = await idbOpen();
+    return new Promise((resolve, reject) => {
+      try {
+        const tx = db.transaction('kv', 'readwrite');
+        tx.objectStore('kv').put(val, key);
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+        tx.onabort = () => { db.close(); reject(tx.error); };
+      } catch (e) { db.close(); reject(e); }
+    });
+  }
+  async function idbDel(key) {
+    const db = await idbOpen();
+    return new Promise((resolve, reject) => {
+      try {
+        const tx = db.transaction('kv', 'readwrite');
+        tx.objectStore('kv').delete(key);
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+      } catch (e) { db.close(); reject(e); }
+    });
+  }
+  async function idbPhotoPut(rec) {
+    const db = await idbOpen();
+    return new Promise((resolve, reject) => {
+      try {
+        const tx = db.transaction('photos', 'readwrite');
+        tx.objectStore('photos').put(rec);
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+      } catch (e) { db.close(); reject(e); }
+    });
+  }
+  async function idbPhotoDelete(id) {
+    const db = await idbOpen();
+    return new Promise((resolve, reject) => {
+      try {
+        const tx = db.transaction('photos', 'readwrite');
+        tx.objectStore('photos').delete(id);
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+      } catch (e) { db.close(); reject(e); }
+    });
+  }
+  async function idbPhotoAll() {
+    const db = await idbOpen();
+    return new Promise((resolve, reject) => {
+      try {
+        const tx = db.transaction('photos', 'readonly');
+        const g = tx.objectStore('photos').getAll();
+        g.onsuccess = () => { db.close(); resolve(g.result || []); };
+        g.onerror = () => { db.close(); reject(g.error); };
+      } catch (e) { db.close(); reject(e); }
+    });
+  }
+
+  /* ------------------------------------------------------------
+     State
+  ------------------------------------------------------------ */
+  const DEFAULT_PREFS = { theme: 'system', noteRatio: 0.46, flipped: false, verseSize: 2, homeFilter: '전체', lastNoteId: null, ownerName: '', ownerPrompted: false };
+
+  const state = {
+    notes: loadJSON(K.notes, null),
+    hymns: loadJSON(K.hymns, null),
+    readings: loadJSON(K.readings, null),
+    prefs: Object.assign({}, DEFAULT_PREFS, loadJSON(K.prefs, {}) || {}),
+    bible: null,
+    bibleSource: 'bundled',
+    view: 'home',
+    libraryKind: 'hymns',
+    currentNoteId: null,
+    search: '',
+    libVersion: 0,
+    bibleVersion: 0,
+    aliasMap: new Map(),
+    aliasPattern: '',
+    pendingConfirm: null,
+    modalKind: null,
+    lightbox: null,
+    photoVersion: 0,
+    photos: { hymn: {}, reading: {} },
+    modalPhotos: [],
+    modalDeletedPhotoIds: [],
+    toastTimer: null,
+    saveTimer: null,
+    pullTimers: { hymns: null, readings: null },
+    ui: {
+      tab: 'bible',
+      activeRef: null,
+      manualRef: null,
+      prevBodyKeys: new Set(),
+      prevScriptureKeys: new Set(),
+      editingHymn: null,
+      editingReading: null,
+      editDraft: null,
+      addingHymn: false,
+      addingReading: false,
+      photoMenu: null,
+      photoTarget: null,
+      pulledHymns: [],
+      pulledReadings: [],
+      lookupError: '',
+      lookupValue: '',
+      saveState: 'idle',
+      justDetectedKey: null,
+      viewerSig: '',
+      mobilePane: 'note'
+    }
+  };
+
+  let els = {};
+  function cacheEls() {
+    els = {
+      app: $('#app'),
+      viewHome: $('#viewHome'), viewLibrary: $('#viewLibrary'), viewEditor: $('#viewEditor'),
+      homeSearch: $('#homeSearch'), searchClear: $('#searchClear'),
+      filterPills: $('#filterPills'), noteGrid: $('#noteGrid'), homeEmpty: $('#homeEmpty'),
+      libTitle: $('#libTitle'), libSub: $('#libSub'), libNewBtn: $('#libNewBtn'), libGrid: $('#libGrid'),
+      ownerChip: $('#ownerChip'), ownerAvatar: $('#ownerAvatar'), ownerChipName: $('#ownerChipName'), ownerChipSub: $('#ownerChipSub'),
+      ownerEyebrow: $('#ownerEyebrow'), ownerEyebrowText: $('#ownerEyebrowText'),
+      navCountNotes: $('#navCountNotes'), navCountHymns: $('#navCountHymns'), navCountReadings: $('#navCountReadings'),
+      crumbTitle: $('#crumbTitle'), saveState: $('#saveState'),
+      split: $('#split'), divider: $('#divider'), noteScroll: $('#noteScroll'),
+      noteTitle: $('#noteTitle'), noteDate: $('#noteDate'), noteDateDisplay: $('#noteDateDisplay'), noteService: $('#noteService'),
+      notePreacher: $('#notePreacher'), noteScripture: $('#noteScripture'),
+      noteHymns: $('#noteHymns'), noteReadings: $('#noteReadings'), noteBody: $('#noteBody'),
+      detectPills: $('#detectPills'), wordCount: $('#wordCount'),
+      tabBible: $('#tabBible'), tabHymn: $('#tabHymn'), tabReading: $('#tabReading'),
+      hymnBadge: $('#hymnBadge'), readingBadge: $('#readingBadge'),
+      btnFlip: $('#btnFlip'), viewerBody: $('#viewerBody'),
+      mobNote: $('#mobNote'), mobViewer: $('#mobViewer'),
+      modalRoot: $('#modalRoot'), lightboxRoot: $('#lightboxRoot'), toast: $('#toast'),
+      photoCameraInput: $('#photoCameraInput'), photoGalleryInput: $('#photoGalleryInput')
+    };
+  }
+
+  function savePrefs() { saveJSON(K.prefs, state.prefs); }
+
+  /* ------------------------------------------------------------
+     Toast
+  ------------------------------------------------------------ */
+  function showToast(msg) {
+    if (!els.toast) return;
+    els.toast.innerHTML = icon('check') + '<span>' + esc(msg) + '</span>';
+    els.toast.classList.add('show');
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => els.toast.classList.remove('show'), 2400);
+  }
+
+  /* ------------------------------------------------------------
+     Photos — 찬송가 · 교독문 (IndexedDB, compressed client-side)
+  ------------------------------------------------------------ */
+  function getPhotos(kind, number) {
+    const k = kind === 'reading' ? 'reading' : 'hymn';
+    return (state.photos && state.photos[k] && state.photos[k][String(number)]) || [];
+  }
+  function addPhotoToState(rec) {
+    const k = rec.kind === 'reading' ? 'reading' : 'hymn';
+    const num = String(rec.number);
+    if (!state.photos[k][num]) state.photos[k][num] = [];
+    if (!state.photos[k][num].some(p => p.id === rec.id)) state.photos[k][num].push(rec);
+  }
+  function removePhotoFromState(id) {
+    ['hymn', 'reading'].forEach(k => {
+      Object.keys(state.photos[k]).forEach(n => {
+        const list = state.photos[k][n].filter(p => p.id !== id);
+        if (list.length) state.photos[k][n] = list; else delete state.photos[k][n];
+      });
+    });
+  }
+  async function loadPhotosFromIdb() {
+    state.photos = { hymn: {}, reading: {} };
+    try {
+      const all = await idbPhotoAll();
+      all.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+      all.forEach(p => { if (p && p.id && p.dataUrl) addPhotoToState(p); });
+    } catch (e) { /* IndexedDB unavailable — photos simply start empty */ }
+  }
+  function compressImageFile(file, maxSide, quality) {
+    maxSide = maxSide || 1600;
+    quality = quality || 0.82;
+    return new Promise((resolve, reject) => {
+      let url;
+      try { url = URL.createObjectURL(file); } catch (e) { reject(e); return; }
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+          if (!w || !h) throw new Error('이미지 크기를 읽을 수 없습니다');
+          const scale = Math.min(1, maxSide / Math.max(w, h));
+          const cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = cw; canvas.height = ch;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, cw, ch);
+          ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, 0, 0, cw, ch);
+          let dataUrl = canvas.toDataURL('image/jpeg', quality);
+          if (dataUrl.length > 1400000) dataUrl = canvas.toDataURL('image/jpeg', 0.7);
+          if (!dataUrl || dataUrl.indexOf('data:image') !== 0) throw new Error('사진을 변환하지 못했습니다');
+          resolve({ dataUrl: dataUrl, width: cw, height: ch, bytes: Math.round(dataUrl.length * 0.75) });
+        } catch (e) { reject(e); } finally { try { URL.revokeObjectURL(url); } catch (e2) {} }
+      };
+      img.onerror = () => { try { URL.revokeObjectURL(url); } catch (e2) {} reject(new Error('이미지를 읽을 수 없습니다')); };
+      img.src = url;
+    });
+  }
+  function deletePhotosOf(kind, number) {
+    const k = kind === 'reading' ? 'reading' : 'hymn';
+    const num = String(number);
+    const list = getPhotos(k, num);
+    if (!list.length) return 0;
+    list.forEach(p => { idbPhotoDelete(p.id).catch(() => {}); });
+    delete state.photos[k][num];
+    state.photoVersion++;
+    return list.length;
+  }
+  function reassignPhotos(kind, oldNumber, newNumber) {
+    const k = kind === 'reading' ? 'reading' : 'hymn';
+    const oldNum = String(oldNumber || ''), newNum = String(newNumber || '');
+    if (!oldNum || !newNum || oldNum === newNum) return;
+    const map = state.photos[k];
+    const list = map[oldNum];
+    if (!list || !list.length) return;
+    map[newNum] = (map[newNum] || []).concat(list);
+    delete map[oldNum];
+    list.forEach(p => { p.number = newNum; idbPhotoPut(p).catch(() => {}); });
+    state.photoVersion++;
+  }
+  function renderPhotoGrid(kind, number, photos) {
+    if (!photos || !photos.length) return '';
+    const label = kind === 'hymn' ? '찬송가' : '교독문';
+    return '<div class="photo-grid' + (photos.length === 1 ? ' single' : '') + '">' + photos.map((p, i) =>
+      '<figure class="photo-thumb">' +
+        '<button type="button" class="photo-open" data-action="photo-open" data-kind="' + kind + '" data-number="' + esc(number) + '" data-photo="' + esc(p.id) + '" aria-label="' + label + ' ' + esc(number) + ' 사진 ' + (i + 1) + ' 크게 보기">' +
+          '<img src="' + p.dataUrl + '" alt="' + label + ' ' + esc(number) + ' 사진 ' + (i + 1) + '" draggable="false">' +
+        '</button>' +
+        '<button type="button" class="photo-del" data-action="photo-delete-ask" data-kind="' + kind + '" data-number="' + esc(number) + '" data-photo="' + esc(p.id) + '" title="사진 삭제" aria-label="사진 삭제">' + icon('x') + '</button>' +
+      '</figure>'
+    ).join('') + '</div>';
+  }
+  function photoChoiceRowHTML(kind, number) {
+    return '<div class="photo-add-row">' +
+      '<span class="fine">사진을 어떻게 추가할까요?</span>' +
+      '<button type="button" class="btn btn-primary btn-sm" data-action="photo-pick" data-mode="camera" data-kind="' + kind + '" data-number="' + esc(number) + '">' + icon('camera') + ' 카메라로 찍기</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-action="photo-pick" data-mode="gallery" data-kind="' + kind + '" data-number="' + esc(number) + '">' + icon('image') + ' 앨범에서 고르기</button>' +
+      '<button type="button" class="icon-btn plain sm" data-action="photo-add-cancel" aria-label="닫기" title="닫기">' + icon('x') + '</button>' +
+    '</div>';
+  }
+  function photoFootHTML(kind, number) {
+    const menuOpen = state.ui.photoMenu && state.ui.photoMenu.kind === kind && String(state.ui.photoMenu.number) === String(number);
+    if (menuOpen) return photoChoiceRowHTML(kind, number);
+    return '<button type="button" class="btn btn-soft btn-sm" data-action="photo-add-open" data-kind="' + kind + '" data-number="' + esc(number) + '">' + icon('camera') + ' 사진 찍기 / 올리기</button>';
+  }
+  function photoEditControlsHTML(kind, number) {
+    return '<div class="photo-add-controls">' +
+      '<button type="button" class="btn btn-soft btn-sm" data-action="photo-pick" data-mode="camera" data-kind="' + kind + '" data-number="' + esc(number) + '">' + icon('camera') + ' 카메라로 찍기</button>' +
+      '<button type="button" class="btn btn-soft btn-sm" data-action="photo-pick" data-mode="gallery" data-kind="' + kind + '" data-number="' + esc(number) + '">' + icon('image') + ' 앨범에서 고르기</button>' +
+    '</div>';
+  }
+
+  async function handlePhotoFiles(files, target) {
+    if (!target || !target.kind || !target.number) return;
+    const imgs = Array.from(files || []).filter(f => f && ((f.type && f.type.indexOf('image/') === 0) || (!f.type && /\.(png|jpe?g|webp|gif|heic|heif|bmp)$/i.test(f.name || ''))));
+    if (!imgs.length) { showToast('이미지 파일을 선택해 주세요'); return; }
+    if (imgs.length > 8) showToast('한 번에 최대 8장까지 추가됩니다');
+    const batch = imgs.slice(0, 8);
+    showToast('사진을 준비하는 중…');
+    const added = [];
+    for (let i = 0; i < batch.length; i++) {
+      try {
+        const c = await compressImageFile(batch[i]);
+        if (target.inModal) {
+          added.push({ id: 'tmp_' + uid(), temp: true, kind: target.kind, number: target.number, dataUrl: c.dataUrl, width: c.width, height: c.height, bytes: c.bytes, createdAt: Date.now() + i });
+        } else {
+          const rec = { id: 'ph_' + uid(), kind: target.kind, number: String(target.number), dataUrl: c.dataUrl, width: c.width, height: c.height, bytes: c.bytes, createdAt: Date.now() + i };
+          try { await idbPhotoPut(rec); } catch (e) { showToast('이 브라우저에서는 사진을 저장할 수 없어요'); return; }
+          addPhotoToState(rec);
+          added.push(rec);
+        }
+      } catch (e) { /* skip unreadable image */ }
+    }
+    if (!added.length) { showToast('사진을 불러오지 못했어요'); return; }
+    if (target.inModal) {
+      state.modalPhotos = (state.modalPhotos || []).concat(added);
+      renderLibPhotoList();
+    } else {
+      state.photoVersion++;
+      if (state.view === 'editor') renderViewer(true);
+      if (state.view === 'library') renderLibrary();
+    }
+    showToast(added.length + '장의 사진을 추가했습니다');
+  }
+
+  function renderLibPhotoList() {
+    const box = $('#libPhotoList');
+    if (!box) return;
+    const photos = state.modalPhotos || [];
+    if (!photos.length) { box.innerHTML = '<span class="fine">아직 사진이 없어요. 사진을 찍거나 앨범에서 골라 보세요.</span>'; return; }
+    box.innerHTML = '<div class="photo-grid modal-grid">' + photos.map((p, i) =>
+      '<figure class="photo-thumb"><img src="' + p.dataUrl + '" alt="첨부한 사진 ' + (i + 1) + '" style="display:block;width:100%;aspect-ratio:3/4;object-fit:cover"><button type="button" class="photo-del" data-action="modal-photo-remove" data-id="' + esc(p.id) + '" title="사진 빼기" aria-label="사진 빼기">' + icon('x') + '</button></figure>'
+    ).join('') + '</div>';
+  }
+
+  function askDeletePhoto(kind, number, photoId) {
+    const photos = getPhotos(kind, number);
+    const idx = photos.findIndex(p => p.id === photoId);
+    if (idx < 0) return;
+    const label = kind === 'hymn' ? '찬송가' : '교독문';
+    openConfirm({
+      title: '사진을 삭제할까요?',
+      message: label + ' ' + number + '에 연결된 사진' + (photos.length > 1 ? ' (' + (idx + 1) + '/' + photos.length + ')' : '') + '을 삭제합니다. 되돌릴 수 없어요.',
+      confirmText: '삭제',
+      danger: true,
+      onConfirm: () => {
+        removePhotoFromState(photoId);
+        idbPhotoDelete(photoId).catch(() => {});
+        state.photoVersion++;
+        if (state.lightbox) { state.lightbox = null; if (els.lightboxRoot) els.lightboxRoot.innerHTML = ''; document.documentElement.classList.remove('lightbox-open'); }
+        if (state.view === 'editor') renderViewer(true);
+        if (state.view === 'library') renderLibrary();
+        showToast('사진을 삭제했습니다');
+      }
+    });
+  }
+
+  /* Lightbox (tap to zoom / navigate / close) */
+  function openLightbox(kind, number, photoId) {
+    const photos = getPhotos(kind, number);
+    if (!photos.some(p => p.id === photoId)) return;
+    state.lightbox = { kind: kind === 'reading' ? 'reading' : 'hymn', number: String(number), photoId: photoId };
+    renderLightbox();
+  }
+  function closeLightbox() {
+    state.lightbox = null;
+    if (els.lightboxRoot) els.lightboxRoot.innerHTML = '';
+    document.documentElement.classList.remove('lightbox-open');
+  }
+  function stepLightbox(dir) {
+    const lb = state.lightbox;
+    if (!lb) return;
+    const photos = getPhotos(lb.kind, lb.number);
+    if (!photos.length) { closeLightbox(); return; }
+    let idx = photos.findIndex(p => p.id === lb.photoId);
+    if (idx < 0) idx = 0;
+    idx = (idx + dir + photos.length) % photos.length;
+    lb.photoId = photos[idx].id;
+    renderLightbox();
+  }
+  function renderLightbox() {
+    if (!els.lightboxRoot) return;
+    const lb = state.lightbox;
+    if (!lb) { els.lightboxRoot.innerHTML = ''; return; }
+    const photos = getPhotos(lb.kind, lb.number);
+    const idx = photos.findIndex(p => p.id === lb.photoId);
+    if (idx < 0) { closeLightbox(); return; }
+    const p = photos[idx];
+    const label = lb.kind === 'hymn' ? '찬송가' : '교독문';
+    els.lightboxRoot.innerHTML =
+      '<div class="lightbox" role="dialog" aria-modal="true" aria-label="사진 크게 보기">' +
+        '<div class="lightbox-bar">' +
+          '<div class="lightbox-title">' + label + ' ' + esc(lb.number) + ' <span>· ' + (idx + 1) + ' / ' + photos.length + '</span></div>' +
+          '<div class="lightbox-actions">' +
+            '<button type="button" class="icon-btn light sm" data-action="photo-delete-ask" data-kind="' + lb.kind + '" data-number="' + esc(lb.number) + '" data-photo="' + esc(p.id) + '" title="이 사진 삭제" aria-label="이 사진 삭제">' + icon('trash') + '</button>' +
+            '<button type="button" class="icon-btn light sm" data-action="lightbox-close" title="닫기 (Esc)" aria-label="사진 닫기">' + icon('x') + '</button>' +
+          '</div>' +
+        '</div>' +
+        (photos.length > 1 ? '<button type="button" class="lightbox-nav prev" data-action="lightbox-step" data-dir="-1" aria-label="이전 사진">' + icon('chevronLeft') + '</button>' : '') +
+        '<div class="lightbox-stage" id="lightboxStage"><img class="lightbox-img" id="lightboxImg" src="' + p.dataUrl + '" alt="' + label + ' ' + esc(lb.number) + ' 사진 ' + (idx + 1) + '" draggable="false"></div>' +
+        (photos.length > 1 ? '<button type="button" class="lightbox-nav next" data-action="lightbox-step" data-dir="1" aria-label="다음 사진">' + icon('chevronRight') + '</button>' : '') +
+        '<div class="lightbox-hint">사진을 탭하면 확대 · ' + (photos.length > 1 ? '← → 로 넘기기 · ' : '') + 'Esc 닫기</div>' +
+      '</div>';
+    const img = $('#lightboxImg');
+    if (img) {
+      img.addEventListener('click', () => {
+        if (img.classList.contains('zoomed')) {
+          img.classList.remove('zoomed'); img.style.width = ''; img.style.height = '';
+        } else {
+          const r = img.getBoundingClientRect();
+          img.style.width = Math.round(r.width * 2) + 'px';
+          img.style.height = 'auto';
+          img.classList.add('zoomed');
+        }
+      });
+    }
+    document.documentElement.classList.add('lightbox-open');
+  }
+
+  /* ------------------------------------------------------------
+     Bible data
+  ------------------------------------------------------------ */
+  function normalizeBible(raw) {
+    let booksRaw, meta = {};
+    if (Array.isArray(raw)) booksRaw = raw;
+    else if (raw && Array.isArray(raw.books)) { booksRaw = raw.books; meta = raw.meta || {}; }
+    else throw new Error('성경 JSON 형식을 확인해 주세요.');
+    if (!booksRaw.length) throw new Error('성경 책 데이터가 비어 있습니다.');
+
+    const books = booksRaw.map((b, i) => {
+      if (!b || typeof b !== 'object') throw new Error((i + 1) + '번째 책 데이터가 올바르지 않습니다.');
+      const canon = BOOK_META.find(m => m.name === b.name || (b.id && m.id === b.id) || (b.abbr && m.abbr === b.abbr)) || BOOK_META[i];
+      const name = b.name || (canon && canon.name) || ('제' + (i + 1) + '서');
+      const chsRaw = b.chapters || b.chapter;
+      if (!Array.isArray(chsRaw)) throw new Error('"' + name + '"의 장 데이터를 찾을 수 없습니다.');
+      const chapters = chsRaw.map(ch => {
+        if (Array.isArray(ch)) return ch.map(t => String(t == null ? '' : t).trim());
+        if (ch && typeof ch === 'object') return Object.keys(ch).sort((a, c) => Number(a) - Number(c)).map(k => String(ch[k] == null ? '' : ch[k]).trim());
+        return [];
+      });
+      const aliases = Array.isArray(b.aliases) && b.aliases.length ? b.aliases.map(String) : (canon ? canon.aliases.slice() : [name]);
+      return {
+        id: (canon && canon.id) || b.id || b.abbrev || ('b' + i),
+        abbr: (canon && canon.abbr) || b.abbr || b.abbrev || name.slice(0, 1),
+        name,
+        aliases,
+        chapters
+      };
+    });
+    let chapters = 0, verses = 0;
+    books.forEach(b => { chapters += b.chapters.length; b.chapters.forEach(c => { verses += c.length; }); });
+    if (verses < 50) throw new Error('절 데이터가 너무 적어 성경으로 인식할 수 없습니다.');
+    const outMeta = Object.assign({
+      translation: '개역한글판 (1961)', translationShort: '개역한글', copyright: '대한성서공회', license: 'Public Domain'
+    }, meta, { books: books.length, chapters, verses });
+    outMeta.translation = String(outMeta.translation || '개역한글판 (1961)');
+    return { meta: outMeta, books };
+  }
+
+  function useBible(normalized, source) {
+    state.bible = normalized;
+    state.bibleSource = source;
+    buildLookupTables();
+  }
+
+  function buildLookupTables() {
+    state.aliasMap = new Map();
+    state.bible.books.forEach((b, i) => {
+      const keys = new Set([b.name, b.abbr].concat(b.aliases || []));
+      keys.forEach(k => { if (k) state.aliasMap.set(String(k).replace(/\s+/g, ''), i); });
+    });
+    const keys = Array.from(state.aliasMap.keys()).sort((a, b) => b.length - a.length);
+    state.aliasPattern = keys.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  }
+
+  function refKey(r) { return r.b + '-' + r.c + '-' + r.v1 + '-' + r.v2 + (r.whole ? 'w' : ''); }
+
+  /**
+   * Scan Korean Bible references.
+   *  - requireBoundary: only match references that are not attached to Korean letters
+   *  - allowWhole: allow "시 23" (chapter only) as well as "시 23:1-6"
+   */
+  function scanRefs(text, opts) {
+    const out = [];
+    if (!text || !state.aliasPattern || !state.bible) return out;
+    opts = opts || {};
+    const allowWhole = !!opts.allowWhole;
+    const requireBoundary = opts.requireBoundary !== false;
+    const src = (requireBoundary ? '(^|[^가-힣A-Za-z])' : '') + '(' + state.aliasPattern + ')\\s*(\\d{1,3})(?:\\s*[:：]\\s*(\\d{1,3})(?:\\s*[-–—~〜]\\s*(\\d{1,3}))?)?';
+    const re = new RegExp(src, 'g');
+    const off = requireBoundary ? 1 : 0;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      if (m[0].length === 0) { re.lastIndex++; continue; }
+      const prefix = requireBoundary ? m[1] : '';
+      const start = m.index + prefix.length;
+      const bookKey = m[1 + off].replace(/\s+/g, '');
+      const ch = parseInt(m[2 + off], 10);
+      const v1raw = m[3 + off];
+      const v2raw = m[4 + off];
+      const bi = state.aliasMap.get(bookKey);
+      if (bi === undefined) continue;
+      const book = state.bible.books[bi];
+      if (!(ch >= 1 && ch <= book.chapters.length)) continue;
+      const verses = book.chapters[ch - 1];
+      const maxV = verses.length;
+      if (!maxV) continue;
+      let ref;
+      if (v1raw === undefined) {
+        if (!allowWhole) continue;
+        ref = { b: bi, c: ch, v1: 1, v2: maxV, whole: true };
+      } else {
+        const v1 = parseInt(v1raw, 10);
+        let v2 = v2raw === undefined ? v1 : parseInt(v2raw, 10);
+        if (!(v1 >= 1 && v1 <= maxV)) continue;
+        if (!(v2 >= v1)) v2 = v1;
+        if (v2 > maxV) v2 = maxV;
+        ref = { b: bi, c: ch, v1: v1, v2: v2, whole: false };
+      }
+      ref.start = start;
+      ref.end = m.index + m[0].length;
+      ref.raw = text.slice(start, ref.end);
+      ref.key = refKey(ref);
+      out.push(ref);
+    }
+    return out;
+  }
+
+  function parseLookup(str) {
+    const t = String(str == null ? '' : str).trim();
+    if (!t) return null;
+    const refs = scanRefs(t, { allowWhole: true, requireBoundary: false });
+    for (const r of refs) {
+      if (t.slice(0, r.start).trim() === '' && t.slice(r.end).trim() === '') return r;
+    }
+    return null;
+  }
+
+  function getNoteRefs(note) {
+    const out = []; const seen = new Set();
+    const add = r => { if (r && !seen.has(r.key)) { seen.add(r.key); out.push(r); } };
+    scanRefs(note.scripture || '', { allowWhole: true, requireBoundary: false }).forEach(add);
+    scanRefs(note.body || '', { allowWhole: false, requireBoundary: true }).forEach(add);
+    return out;
+  }
+
+  function refShort(r) {
+    const b = state.bible.books[r.b];
+    if (r.whole) return b.abbr + ' ' + r.c + '장';
+    return b.abbr + ' ' + r.c + ':' + r.v1 + (r.v2 > r.v1 ? '-' + r.v2 : '');
+  }
+  function refFull(r) {
+    const b = state.bible.books[r.b];
+    return b.name + ' ' + refNumText(r);
+  }
+  function refNumText(r) {
+    return r.whole ? (r.c + '장') : (r.c + ':' + r.v1 + (r.v2 > r.v1 ? '-' + r.v2 : ''));
+  }
+  function refAt(b, c, v) {
+    return { b: b, c: c, v1: v, v2: v, whole: false, key: refKey({ b: b, c: c, v1: v, v2: v, whole: false }) };
+  }
+  function refWholeChapter(b, c) {
+    const maxV = state.bible.books[b].chapters[c - 1].length;
+    return { b: b, c: c, v1: 1, v2: maxV, whole: true, key: refKey({ b: b, c: c, v1: 1, v2: maxV, whole: true }) };
+  }
+
+  async function loadBibleFromSource() {
+    let custom = null;
+    try { custom = await idbGet('customBible'); } catch (e) { custom = null; }
+    if (custom) {
+      try { useBible(normalizeBible(custom), 'custom'); return; } catch (e) { /* ignore broken cache */ }
+    }
+    const res = await fetch('data/bible_krv.json', { cache: 'force-cache' });
+    if (!res.ok) throw new Error('성경 데이터를 불러오지 못했습니다 (' + res.status + ')');
+    useBible(normalizeBible(await res.json()), 'bundled');
+  }
+
+  /* ------------------------------------------------------------
+     Sample data (first run)
+  ------------------------------------------------------------ */
+  function buildSampleNotes() {
+    const now = Date.now();
+    return [
+      {
+        id: 'sample-note-1',
+        title: '야긴과 보아스 — 두 기둥의 이름',
+        date: '2026-12-20',
+        service: '주일낮',
+        preacher: '김은혜 목사',
+        scripture: '대하 3:17',
+        hymns: ['310', '288'],
+        readings: ['15'],
+        body: '성전 앞에 세워진 두 놋 기둥은 장식이 아니라 증언이었다.\n\n' +
+          '대하 3:17 — "그 두 기둥을 외소 앞에 세웠으니 좌편에 하나요 우편에 하나라 우편 것은 야긴이라 칭하고 좌편 것은 보아스라 칭하였더라"\n\n' +
+          '1. 야긴 — \'그가 세우시리라\'\n' +
+          '   사람의 손이 시작해도, 끝까지 세워 두시는 분은 하나님이시다.\n' +
+          '   여호와께서 친히 세우시고 친히 붙드신다.\n\n' +
+          '2. 보아스 — \'그 안에 능력이 있다\'\n' +
+          '   기둥의 힘은 기둥 자체가 아니라 기초에 있었다.\n' +
+          '   우리의 자랑도 내 능력이 아니라 주의 은혜다.\n\n' +
+          '3. 세우신 이유 — 사랑\n' +
+          '   하나님이 세상을 이처럼 사랑하사 독생자를 주셨다. (요3:16)\n' +
+          '   그 사랑이 우리를 기둥으로 세워 두셨다.\n\n' +
+          '푸른 초장으로 — 시 23:1-6\n' +
+          '   부족함이 없게 하시는 목자가 계시니, 오늘도 그 뒤를 따라간다.\n\n' +
+          '적용\n' +
+          '   내 힘으로 버티려 하지 말고, 세우시는 주님을 신뢰하자.\n' +
+          '   "주의 인자하심이 생명의 날 동안 나를 따르리로다"',
+        createdAt: now - 86400000,
+        updatedAt: now - 3600000
+      },
+      {
+        id: 'sample-note-2',
+        title: '하나님이 먼저 사랑하셨다',
+        date: '2026-12-16',
+        service: '수요',
+        preacher: '박성현 목사',
+        scripture: '요 3:16',
+        hymns: ['305'],
+        readings: ['22'],
+        body: '"하나님이 세상을 이처럼 사랑하사 독생자를 주셨으니…" (요3:16)\n\n' +
+          '1. 사랑은 반응이 아니라 시작이다\n' +
+          '   우리가 먼저 사랑해서가 아니라, 하나님이 먼저 사랑하셨다.\n' +
+          '   창1:1-3의 창조도, 시 23:1-6의 인도도 모두 그 사랑에서 나왔다.\n\n' +
+          '2. \'이처럼\' 사랑하사\n' +
+          '   독생자를 아끼지 않으신 사랑. 아낌없이 주시는 것이 사랑의 본질이다.\n\n' +
+          '3. 믿는 자마다\n' +
+          '   조건이 아니라 선물이다. 오늘 내 이름을 불러 주신다.\n\n' +
+          '적용\n' +
+          '   내가 받은 사랑을 오늘 한 사람에게 흘려보내자.',
+        createdAt: now - 86400000 * 4,
+        updatedAt: now - 86400000 * 3
+      }
+    ];
+  }
+
+  function buildSampleHymns() {
+    return {
+      '310': {
+        number: '310', title: '예시 — 주 앞에 나아갈 때', example: true, updatedAt: Date.now(),
+        lyrics: '예시로 적어 둔 가사입니다. 실제 찬송가 가사로 바꾸어 주세요.\n\n1절\n주 앞에 나아갈 때\n내 마음을 비우소서\n은혜의 빛 내려와\n이 길을 비추소서\n\n2절\n작은 손 내밀어도\n붙드실 주님 계셔\n두려움 걷어 내고\n오늘도 걸어가리'
+      },
+      '288': {
+        number: '288', title: '예시 — 빛 되신 주를 따라', example: true, updatedAt: Date.now(),
+        lyrics: '예시로 적어 둔 가사입니다. 실제 찬송가 가사로 바꾸어 주세요.\n\n1절\n빛 되신 주를 따라\n오늘을 걸어가니\n작은 발걸음에도\n평안이 함께 하네\n\n2절\n어두운 골짜기 지나\n주 품에 머물 때에\n새 아침 비쳐 오는\n소망을 노래하리'
+      }
+    };
+  }
+
+  function buildSampleReadings() {
+    let v = () => '';
+    try {
+      const ps = state.bible.books.find(b => b.name === '시편') || state.bible.books[18];
+      const ch = ps.chapters[22];
+      v = n => ch[n - 1] || '';
+    } catch (e) { /* keep empty */ }
+    const text = v(1)
+      ? ['인도자: ' + v(1), '회중: ' + v(2), '인도자: ' + v(3), '회중: ' + v(4), '인도자: ' + v(5), '회중: ' + v(6), '모두: 아멘.'].join('\n')
+      : '';
+    return {
+      '15': { number: '15', title: '시편 23편', example: true, updatedAt: Date.now(), text: text }
+    };
+  }
+
+  function normalizeNote(n) {
+    return {
+      id: String(n.id),
+      title: typeof n.title === 'string' ? n.title : '',
+      date: /^\d{4}-\d{2}-\d{2}$/.test(String(n.date || '')) ? n.date : todayISO(),
+      service: SERVICES.includes(n.service) ? n.service : '기타',
+      preacher: typeof n.preacher === 'string' ? n.preacher : '',
+      scripture: typeof n.scripture === 'string' ? n.scripture : '',
+      hymns: Array.isArray(n.hymns) ? parseNumList(n.hymns.join(' ')) : parseNumList(n.hymns),
+      readings: Array.isArray(n.readings) ? parseNumList(n.readings.join(' ')) : parseNumList(n.readings),
+      body: typeof n.body === 'string' ? n.body : '',
+      createdAt: Number(n.createdAt) || Date.now(),
+      updatedAt: Number(n.updatedAt) || Date.now()
+    };
+  }
+
+  function sanitizeState() {
+    if (!Array.isArray(state.notes)) state.notes = [];
+    state.notes = state.notes.filter(n => n && n.id).map(normalizeNote);
+    if (!state.hymns || typeof state.hymns !== 'object' || Array.isArray(state.hymns)) state.hymns = {};
+    if (!state.readings || typeof state.readings !== 'object' || Array.isArray(state.readings)) state.readings = {};
+  }
+
+  function seedIfNeeded() {
+    let changed = false;
+    if (!Array.isArray(state.notes)) { state.notes = buildSampleNotes(); saveJSON(K.notes, state.notes); changed = true; }
+    if (!state.hymns || typeof state.hymns !== 'object') { state.hymns = buildSampleHymns(); saveJSON(K.hymns, state.hymns); changed = true; }
+    if (!state.readings || typeof state.readings !== 'object') { state.readings = buildSampleReadings(); saveJSON(K.readings, state.readings); changed = true; }
+    sanitizeState();
+    return changed;
+  }
+
+  /* ------------------------------------------------------------
+     Theme / prefs UI
+  ------------------------------------------------------------ */
+  function resolveTheme() {
+    const t = state.prefs.theme;
+    if (t === 'light' || t === 'dark') return t;
+    try { return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; } catch (e) { return 'light'; }
+  }
+  function applyTheme() {
+    const t = resolveTheme();
+    document.documentElement.setAttribute('data-theme', t);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', t === 'dark' ? '#141517' : '#FAF9F6');
+    $$('[data-theme-toggle]').forEach(btn => {
+      btn.innerHTML = icon(t === 'dark' ? 'sun' : 'moon');
+      const label = t === 'dark' ? '라이트 모드로 전환' : '다크 모드로 전환';
+      btn.title = label;
+      btn.setAttribute('aria-label', label);
+    });
+  }
+  function toggleTheme() {
+    state.prefs.theme = resolveTheme() === 'dark' ? 'light' : 'dark';
+    savePrefs(); applyTheme();
+  }
+
+  /* ------------------------------------------------------------
+     Owner name ("{이름} 님의 예배노트")
+  ------------------------------------------------------------ */
+  function ownerDisplayName() {
+    const n = String(state.prefs.ownerName || '').trim();
+    return n ? n + ' 님의 예배노트' : '나의 예배노트';
+  }
+  function updateOwnerUI() {
+    const name = String(state.prefs.ownerName || '').trim();
+    const disp = ownerDisplayName();
+    if (els.ownerChipName) els.ownerChipName.textContent = disp;
+    if (els.ownerChipSub) els.ownerChipSub.textContent = name ? '예배노트 주인 · 이름 바꾸기' : '이름을 설정해 보세요';
+    if (els.ownerAvatar) els.ownerAvatar.textContent = name ? name.slice(0, 1) : '나';
+    if (els.ownerEyebrowText) els.ownerEyebrowText.textContent = disp;
+    const tip = name ? (name + ' 님의 예배노트 · 이름 바꾸기') : '예배노트 주인 이름 설정하기';
+    if (els.ownerEyebrow) { els.ownerEyebrow.title = tip; els.ownerEyebrow.setAttribute('aria-label', tip); }
+    if (els.ownerChip) { els.ownerChip.title = tip; els.ownerChip.setAttribute('aria-label', tip); }
+  }
+  function updateOwnerPreview() {
+    const input = $('#ownerNameInput'), prev = $('#ownerPreviewName'), label = $('#ownerPreviewLabel');
+    if (!input || !prev) return;
+    const name = input.value.trim().replace(/\s+/g, ' ');
+    if (name) {
+      prev.textContent = name + ' 님의 예배노트';
+      prev.classList.remove('is-empty');
+      if (label) label.textContent = '미리 보기';
+    } else {
+      prev.textContent = '홍길동 님의 예배노트';
+      prev.classList.add('is-empty');
+      if (label) label.textContent = '미리 보기 · 예시';
+    }
+    const err = $('#ownerError');
+    if (err) { err.hidden = true; err.textContent = ''; }
+  }
+  function openOwnerModal(mode) {
+    const isWelcome = mode === 'welcome';
+    if (!isWelcome && els.modalRoot.innerHTML.trim() && state.pendingConfirm) state.pendingConfirm = null;
+    state.modalKind = isWelcome ? 'welcome' : 'edit';
+    const current = String(state.prefs.ownerName || '').trim();
+    const brandMark = '<svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="var(--brand-bg)"/><path d="M20 12.6c-2.6-1.6-5.6-2.2-9.2-2.2v15.4c3.6 0 6.6.6 9.2 2.2 2.6-1.6 5.6-2.2 9.2-2.2V10.4c-3.6 0-6.6.6-9.2 2.2Z" fill="none" stroke="var(--brand-fg)" stroke-width="2" stroke-linejoin="round"/><path d="M20 12.6v15.4" stroke="var(--brand-fg)" stroke-width="2"/><path d="M14.6 15.6c1.4.1 2.7.4 3.8.9M14.6 19.6c1.4.1 2.7.4 3.8.9" stroke="var(--brand-accent)" stroke-width="1.5" stroke-linecap="round"/></svg>';
+    els.modalRoot.innerHTML = '<div class="modal-backdrop"><div class="modal welcome-modal" role="dialog" aria-modal="true" aria-labelledby="ownerModalTitle">' +
+      '<div class="welcome-head">' +
+        '<div class="welcome-brand"><div class="brand-mark" aria-hidden="true">' + brandMark + '</div><span class="welcome-brand-name">성경말씀노트</span></div>' +
+        '<span class="welcome-step">' + (isWelcome ? 'Welcome' : 'Owner') + '</span>' +
+      '</div>' +
+      '<h2 class="welcome-title" id="ownerModalTitle">' + (isWelcome ? '이 노트는 누구의<br>예배노트인가요?' : '이름을 바꿀까요?') + '</h2>' +
+      '<p class="welcome-desc">' + (isWelcome ? '이름을 적어 두면 홈 화면에 나만의 예배 노트로 보여 드려요.<br>나중에 언제든 바꿀 수 있습니다.' : '예배노트 주인 이름을 바꾸면 홈과 사이드바에 바로 반영됩니다.') + '</p>' +
+      '<div class="welcome-preview" aria-live="polite">' +
+        '<span class="welcome-preview-label" id="ownerPreviewLabel">미리 보기 · 예시</span>' +
+        '<div class="welcome-preview-name is-empty" id="ownerPreviewName">홍길동 님의 예배노트</div>' +
+        '<div class="welcome-preview-sub">말씀을 기록하고, 본문을 곁에 두세요.</div>' +
+      '</div>' +
+      '<form id="ownerForm" novalidate>' +
+        '<label class="field welcome-field"><span class="field-label">이름</span>' +
+          '<input class="field-control welcome-input" id="ownerNameInput" type="text" maxlength="20" autocomplete="name" placeholder="예: 홍길동" value="' + esc(current) + '" aria-label="이름"></label>' +
+        '<div class="welcome-error" id="ownerError" hidden></div>' +
+        '<p class="welcome-hint">예시 · <b>홍길동 님의 예배노트</b>처럼 표시됩니다.' + (isWelcome ? '' : ' 이름을 비우고 저장하면 ‘나의 예배노트’로 표시됩니다.') + '</p>' +
+        '<div class="welcome-actions">' +
+          (isWelcome ? '<button type="button" class="btn btn-soft" data-action="welcome-skip">나중에 할게요</button>' : '<button type="button" class="btn btn-soft" data-action="modal-close">취소</button>') +
+          '<button type="submit" class="btn btn-primary">' + (isWelcome ? '내 예배노트 시작하기' : '저장') + icon('arrowRight') + '</button>' +
+        '</div>' +
+      '</form>' +
+    '</div></div>';
+    const form = $('#ownerForm');
+    if (form) form.addEventListener('submit', e => { e.preventDefault(); saveOwnerFromModal(); });
+    const input = $('#ownerNameInput');
+    if (input) {
+      updateOwnerPreview();
+      requestAnimationFrame(() => { try { input.focus(); if (current) input.select(); } catch (e) {} });
+    }
+  }
+  function saveOwnerFromModal() {
+    const input = $('#ownerNameInput');
+    if (!input) return;
+    const isWelcome = state.modalKind === 'welcome';
+    const name = input.value.trim().replace(/\s+/g, ' ').slice(0, 20);
+    if (isWelcome && !name) {
+      const err = $('#ownerError');
+      if (err) { err.hidden = false; err.textContent = '이름을 입력하거나 ‘나중에 할게요’를 눌러 주세요.'; }
+      input.classList.remove('shake'); void input.offsetWidth; input.classList.add('shake');
+      input.focus();
+      return;
+    }
+    state.prefs.ownerName = name;
+    state.prefs.ownerPrompted = true;
+    savePrefs();
+    state.modalKind = null;
+    closeModal();
+    updateOwnerUI();
+    showToast(name ? (isWelcome ? name + ' 님, 환영합니다' : '이름을 저장했습니다') : '이름을 비웠습니다');
+  }
+  function skipWelcome() {
+    state.prefs.ownerPrompted = true;
+    savePrefs();
+    state.modalKind = null;
+    closeModal();
+    updateOwnerUI();
+  }
+
+  function applyVerseSize() {
+    const idx = clamp(Number.isFinite(Number(state.prefs.verseSize)) ? Number(state.prefs.verseSize) : 2, 0, VERSE_SIZES.length - 1);
+    state.prefs.verseSize = idx;
+    document.documentElement.style.setProperty('--verse-size', VERSE_SIZES[idx] + 'px');
+    const dec = $('#fontDec'), enc = $('#fontEnc');
+    if (dec) dec.disabled = idx <= 0;
+    if (enc) enc.disabled = idx >= VERSE_SIZES.length - 1;
+  }
+  function changeFont(delta) {
+    const idx = clamp((Number.isFinite(Number(state.prefs.verseSize)) ? Number(state.prefs.verseSize) : 2) + delta, 0, VERSE_SIZES.length - 1);
+    state.prefs.verseSize = idx; savePrefs(); applyVerseSize();
+  }
+
+  function applySplitPrefs() {
+    const ratio = clamp(Number(state.prefs.noteRatio) || 0.46, 0.3, 0.68);
+    state.prefs.noteRatio = ratio;
+    if (els.split) els.split.style.setProperty('--note-ratio', ratio);
+    if (els.split) els.split.classList.toggle('flipped', !!state.prefs.flipped);
+    if (els.btnFlip) els.btnFlip.setAttribute('aria-pressed', state.prefs.flipped ? 'true' : 'false');
+    if (els.divider) els.divider.setAttribute('aria-valuenow', Math.round(ratio * 100));
+  }
+  function toggleFlip() {
+    state.prefs.flipped = !state.prefs.flipped;
+    savePrefs(); applySplitPrefs();
+    showToast(state.prefs.flipped ? '말씀 창을 왼쪽으로 옮겼어요' : '말씀 창을 오른쪽으로 옮겼어요');
+  }
+
+  function updateMobilePane() {
+    if (!els.viewEditor) return;
+    els.viewEditor.dataset.mobile = state.ui.mobilePane;
+    if (els.mobNote) els.mobNote.classList.toggle('active', state.ui.mobilePane === 'note');
+    if (els.mobViewer) els.mobViewer.classList.toggle('active', state.ui.mobilePane === 'viewer');
+  }
+
+  /* ------------------------------------------------------------
+     Navigation
+  ------------------------------------------------------------ */
+  function updateNav() {
+    if (!els.navCountNotes) return;
+    $$('.side-nav .nav-item').forEach(b => {
+      const n = b.dataset.nav;
+      const active = (state.view === 'home' && n === 'notes') || (state.view === 'library' && n === state.libraryKind);
+      b.classList.toggle('active', active);
+    });
+    els.navCountNotes.textContent = state.notes ? state.notes.length : 0;
+    els.navCountHymns.textContent = state.hymns ? Object.keys(state.hymns).length : 0;
+    els.navCountReadings.textContent = state.readings ? Object.keys(state.readings).length : 0;
+  }
+
+  function setView(view) {
+    state.view = view;
+    els.app.dataset.view = view;
+    els.app.classList.toggle('editor-open', view === 'editor');
+    els.viewHome.hidden = view !== 'home';
+    els.viewLibrary.hidden = view !== 'library';
+    els.viewEditor.hidden = view !== 'editor';
+    if (view === 'home') renderHome();
+    else if (view === 'library') renderLibrary();
+    updateNav();
+  }
+
+  function goHome() {
+    if (state.view === 'editor') flushSave();
+    state.currentNoteId = null;
+    setView('home');
+  }
+
+  function openLibrary(kind) {
+    if (state.view === 'editor') flushSave();
+    state.libraryKind = kind === 'readings' ? 'readings' : 'hymns';
+    setView('library');
+    updateNav();
+  }
+
+  /* ------------------------------------------------------------
+     Home view
+  ------------------------------------------------------------ */
+  function getFilteredNotes() {
+    const q = state.search.trim().toLowerCase();
+    const f = state.prefs.homeFilter || '전체';
+    return state.notes.filter(n => {
+      if (f !== '전체' && n.service !== f) return false;
+      if (!q) return true;
+      const hay = [
+        n.title, n.preacher, n.body, n.scripture, n.service,
+        (n.hymns || []).join(' '), '찬송가 ' + (n.hymns || []).join(' '),
+        (n.readings || []).join(' '), '교독문 ' + (n.readings || []).join(' ')
+      ].join('\n').toLowerCase();
+      return hay.includes(q);
+    }).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (b.updatedAt || 0) - (a.updatedAt || 0));
+  }
+
+  function noteCardHTML(n) {
+    const refs = getNoteRefs(n);
+    const pills = refs.slice(0, 4).map(r => '<span class="ref-pill sm">' + icon('book') + esc(refShort(r)) + '</span>').join('') +
+      (refs.length > 4 ? '<span class="ref-pill sm">+' + (refs.length - 4) + '</span>' : '');
+    const snippet = String(n.body || '').replace(/\s+/g, ' ').trim().slice(0, 170);
+    const metaChips =
+      ((n.hymns && n.hymns.length) ? '<span class="meta-chip">' + icon('music') + '찬송가 ' + esc(n.hymns.join(' · ')) + '</span>' : '') +
+      ((n.readings && n.readings.length) ? '<span class="meta-chip">' + icon('users') + '교독문 ' + esc(n.readings.join(' · ')) + '</span>' : '');
+    return '<article class="note-card" data-action="open-note" data-id="' + esc(n.id) + '" data-service="' + esc(n.service || '기타') + '" tabindex="0" role="button" aria-label="' + esc((n.title || '제목 없는 노트') + ' 열기') + '">' +
+      '<div class="card-top">' +
+        '<div class="card-top-left"><span class="service-badge">' + esc(n.service || '기타') + '</span><span class="card-date">' + esc(fmtDateKR(n.date)) + '</span></div>' +
+        '<button class="icon-btn plain card-delete" data-action="delete-note-ask" data-id="' + esc(n.id) + '" aria-label="노트 삭제" title="삭제">' + icon('trash') + '</button>' +
+      '</div>' +
+      '<h3 class="card-title">' + esc(n.title || '제목 없는 노트') + '</h3>' +
+      (n.preacher ? '<p class="card-preacher">' + icon('user') + esc(n.preacher) + '</p>' : '') +
+      '<p class="card-snippet">' + esc(snippet || '아직 작성된 내용이 없습니다.') + '</p>' +
+      '<div class="card-foot">' +
+        (pills ? '<div class="card-refs">' + pills + '</div>' : '') +
+        '<div class="card-bottom">' +
+          '<div class="card-meta">' + metaChips + '</div>' +
+          '<span class="card-go">' + icon('arrowRight') + '</span>' +
+        '</div>' +
+      '</div>' +
+    '</article>';
+  }
+
+  const ADD_CARD_HTML = '<button class="note-card add-card" data-action="new-note">' +
+    '<span class="add-card-icon">' + icon('plus') + '</span>' +
+    '<span class="add-card-title">새 설교노트 시작</span>' +
+    '<span class="add-card-sub">오늘의 말씀을 기록해 보세요</span>' +
+  '</button>';
+
+  function renderHome() {
+    if (!state.notes) return;
+    const counts = { '전체': state.notes.length };
+    SERVICES.forEach(s => { counts[s] = state.notes.filter(n => n.service === s).length; });
+    const curFilter = state.prefs.homeFilter || '전체';
+    els.filterPills.innerHTML = ['전체'].concat(SERVICES).map(s =>
+      '<button class="filter-pill' + (curFilter === s ? ' active' : '') + '" data-action="filter" data-service="' + esc(s) + '" role="tab" aria-selected="' + (curFilter === s) + '">' + esc(s) + '<span class="count">' + counts[s] + '</span></button>'
+    ).join('');
+
+    if (els.homeSearch.value !== state.search) els.homeSearch.value = state.search;
+    els.searchClear.hidden = !state.search;
+
+    const filtered = getFilteredNotes();
+    if (state.notes.length === 0) {
+      els.noteGrid.innerHTML = '';
+      els.homeEmpty.hidden = false;
+      els.homeEmpty.innerHTML = '<div class="empty-state"><div class="empty-art">' + icon('book') + '</div><h3>첫 설교노트를 시작해 보세요</h3><p>예배 때 들은 말씀을 기록하고, 본문 구절을 적으면 곁의 말씀 창에 바로 나타납니다.</p><div class="empty-chips"><button class="btn btn-primary" data-action="new-note">' + icon('plus') + ' 새 설교노트</button></div></div>';
+    } else if (filtered.length === 0) {
+      els.noteGrid.innerHTML = '';
+      els.homeEmpty.hidden = false;
+      els.homeEmpty.innerHTML = '<div class="empty-state"><div class="empty-art">' + icon('search') + '</div><h3>조건에 맞는 노트가 없어요</h3><p>다른 검색어를 입력하거나 필터를 초기화해 보세요.</p><div class="empty-chips"><button class="btn btn-ghost btn-sm" data-action="clear-filters">검색·필터 초기화</button></div></div>';
+    } else {
+      els.homeEmpty.hidden = true;
+      els.homeEmpty.innerHTML = '';
+      const q = state.search.trim();
+      let html = filtered.map(noteCardHTML).join('');
+      if (!q && curFilter === '전체') html += ADD_CARD_HTML;
+      els.noteGrid.innerHTML = html;
+    }
+  }
+
+  function askDeleteNote(id) {
+    const n = state.notes.find(x => x.id === id);
+    if (!n) return;
+    openConfirm({
+      title: '노트를 삭제할까요?',
+      message: '"' + (n.title || '제목 없는 노트') + '" 노트를 삭제합니다. 삭제한 노트는 되돌릴 수 없습니다.',
+      confirmText: '삭제',
+      danger: true,
+      onConfirm: () => {
+        state.notes = state.notes.filter(x => x.id !== id);
+        saveJSON(K.notes, state.notes);
+        if (state.currentNoteId === id) state.currentNoteId = null;
+        renderHome(); updateNav();
+        showToast('노트를 삭제했습니다');
+      }
+    });
+  }
+
+  /* ------------------------------------------------------------
+     Editor — open / fill / save
+  ------------------------------------------------------------ */
+  function curNote() {
+    if (!state.currentNoteId || !state.notes) return null;
+    return state.notes.find(n => n.id === state.currentNoteId) || null;
+  }
+
+  function autoGrow() {
+    const ta = els.noteBody;
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = Math.max(ta.scrollHeight, 320) + 'px';
+  }
+  function updateWordCount() {
+    if (!els.wordCount || !els.noteBody) return;
+    els.wordCount.textContent = els.noteBody.value.trim().length.toLocaleString('ko-KR') + '자';
+  }
+
+  function setSaveState(s) {
+    state.ui.saveState = s;
+    if (!els.saveState) return;
+    if (s === 'saving') {
+      els.saveState.classList.add('saving');
+      els.saveState.innerHTML = icon('reset', 'ic spin') + '<span>저장 중…</span>';
+    } else {
+      els.saveState.classList.remove('saving');
+      els.saveState.innerHTML = icon('check') + '<span>저장됨</span>';
+    }
+  }
+  function scheduleSave() {
+    const note = curNote();
+    if (!note) return;
+    note.updatedAt = Date.now();
+    setSaveState('saving');
+    clearTimeout(state.saveTimer);
+    state.saveTimer = setTimeout(() => {
+      state.saveTimer = null;
+      saveJSON(K.notes, state.notes);
+      if (state.view === 'editor') setSaveState('saved');
+    }, 420);
+  }
+  function flushSave() {
+    if (state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = null; }
+    if (state.notes) saveJSON(K.notes, state.notes);
+    if (state.view === 'editor') setSaveState('saved');
+  }
+
+  function newNote() {
+    flushSave();
+    const now = Date.now();
+    const note = {
+      id: uid(), title: '', date: todayISO(), service: '주일낮', preacher: '', scripture: '',
+      hymns: [], readings: [], body: '', createdAt: now, updatedAt: now
+    };
+    state.notes.push(note);
+    saveJSON(K.notes, state.notes);
+    openNote(note.id, { focusTitle: true });
+  }
+
+  function openNote(id, opts) {
+    opts = opts || {};
+    const note = state.notes.find(n => n.id === id);
+    if (!note) return;
+    if (state.view === 'editor' && state.currentNoteId !== id) flushSave();
+    state.currentNoteId = id;
+    state.ui.tab = 'bible';
+    state.ui.manualRef = null;
+    state.ui.lookupError = ''; state.ui.lookupValue = '';
+    state.ui.editingHymn = null; state.ui.editingReading = null;
+    state.ui.editDraft = null;
+    state.ui.addingHymn = false; state.ui.addingReading = false;
+    state.ui.photoMenu = null;
+    clearTimeout(state.pullTimers.hymns); clearTimeout(state.pullTimers.readings);
+    state.pullTimers.hymns = null; state.pullTimers.readings = null;
+    state.ui.pulledHymns = (note.hymns || []).slice();
+    state.ui.pulledReadings = (note.readings || []).slice();
+    state.ui.mobilePane = 'note';
+    state.ui.viewerSig = '';
+    state.ui.justDetectedKey = null;
+    const refs = getNoteRefs(note);
+    state.ui.activeRef = refs[0] || null;
+    state.ui.prevBodyKeys = new Set(scanRefs(note.body || '', { allowWhole: false }).map(r => r.key));
+    state.ui.prevScriptureKeys = new Set(scanRefs(note.scripture || '', { allowWhole: true, requireBoundary: false }).map(r => r.key));
+    state.prefs.lastNoteId = id; savePrefs();
+    fillEditorFields(note);
+    setSaveState('idle');
+    setView('editor');
+    applySplitPrefs();
+    applyVerseSize();
+    updateMobilePane();
+    renderDetectBar();
+    renderViewer(true);
+    if (els.noteScroll) els.noteScroll.scrollTop = 0;
+    if (opts.focusTitle) requestAnimationFrame(() => { try { els.noteTitle.focus(); } catch (e) {} });
+  }
+
+  function fillEditorFields(note) {
+    els.noteTitle.value = note.title || '';
+    els.noteDate.value = note.date || todayISO();
+    if (els.noteDateDisplay) els.noteDateDisplay.textContent = fmtDateShort(els.noteDate.value);
+    els.noteService.value = SERVICES.includes(note.service) ? note.service : '기타';
+    els.notePreacher.value = note.preacher || '';
+    els.noteScripture.value = note.scripture || '';
+    els.noteHymns.value = (note.hymns || []).join(', ');
+    els.noteReadings.value = (note.readings || []).join(', ');
+    els.noteBody.value = note.body || '';
+    els.crumbTitle.textContent = note.title || '새 노트';
+    updateWordCount();
+    requestAnimationFrame(() => { autoGrow(); });
+  }
+
+  /* ------------------------------------------------------------
+     Editor — live verse detection
+  ------------------------------------------------------------ */
+  function renderDetectBar() {
+    const note = curNote();
+    if (!note || !els.detectPills) return;
+    const refs = getNoteRefs(note);
+    const activeKey = state.ui.activeRef && state.ui.activeRef.key;
+    if (!refs.length) {
+      els.detectPills.innerHTML = '<span class="detect-empty">본문 구절을 적으면 여기에 나타납니다 · 예: 요3:16, 대하 3:17</span>';
+      return;
+    }
+    els.detectPills.innerHTML = refs.map(r => {
+      const cls = 'ref-pill' + (r.key === activeKey ? ' active' : '') + (r.key === state.ui.justDetectedKey ? ' just-new' : '');
+      return '<button class="' + cls + '" data-action="select-ref" data-key="' + esc(r.key) + '" title="' + esc(refFull(r)) + '">' + icon('book') + esc(refShort(r)) + '</button>';
+    }).join('');
+    state.ui.justDetectedKey = null;
+  }
+
+  function pickRefNearCursor(refs, pos) {
+    let before = null;
+    for (const r of refs) { if (r.end <= pos + 1) before = r; }
+    return before || refs[0] || null;
+  }
+
+  function onBodyInput() {
+    const note = curNote();
+    if (!note) return;
+    note.body = els.noteBody.value;
+    const bodyRefs = scanRefs(note.body, { allowWhole: false });
+    const prevKeys = state.ui.prevBodyKeys || new Set();
+    const newly = bodyRefs.filter(r => !prevKeys.has(r.key));
+    const allRefs = getNoteRefs(note);
+
+    if (newly.length) {
+      const target = newly[newly.length - 1];
+      state.ui.manualRef = null;
+      state.ui.activeRef = target;
+      state.ui.justDetectedKey = target.key;
+      state.ui.tab = 'bible';
+      state.ui.lookupError = '';
+    } else if (!state.ui.manualRef) {
+      const curKey = state.ui.activeRef && state.ui.activeRef.key;
+      if (!allRefs.some(r => r.key === curKey)) {
+        state.ui.activeRef = pickRefNearCursor(bodyRefs, els.noteBody.selectionStart || 0) || allRefs[0] || null;
+      }
+    }
+    state.ui.prevBodyKeys = new Set(bodyRefs.map(r => r.key));
+    autoGrow();
+    updateWordCount();
+    renderDetectBar();
+    scheduleSave();
+    renderViewer();
+  }
+
+  function onScriptureInput() {
+    const note = curNote();
+    if (!note) return;
+    note.scripture = els.noteScripture.value;
+    const sRefs = scanRefs(note.scripture, { allowWhole: true, requireBoundary: false });
+    const prev = state.ui.prevScriptureKeys || new Set();
+    const newly = sRefs.filter(r => !prev.has(r.key));
+    const allRefs = getNoteRefs(note);
+    if (newly.length) {
+      const target = newly[0];
+      state.ui.activeRef = target;
+      state.ui.manualRef = null;
+      state.ui.tab = 'bible';
+      state.ui.lookupError = '';
+      state.ui.justDetectedKey = target.key;
+    } else if (!state.ui.manualRef) {
+      const curKey = state.ui.activeRef && state.ui.activeRef.key;
+      if (!allRefs.some(r => r.key === curKey)) state.ui.activeRef = sRefs[0] || allRefs[0] || null;
+    }
+    state.ui.prevScriptureKeys = new Set(sRefs.map(r => r.key));
+    renderDetectBar();
+    scheduleSave();
+    renderViewer();
+  }
+
+  function onHymnsInput() {
+    const note = curNote();
+    if (!note) return;
+    note.hymns = parseNumList(els.noteHymns.value);
+    if (state.ui.editingHymn && !note.hymns.includes(state.ui.editingHymn)) { state.ui.editingHymn = null; state.ui.editDraft = null; }
+    scheduleSave();
+    renderViewer();
+    scheduleAutoPull('hymns');
+  }
+  function onReadingsInput() {
+    const note = curNote();
+    if (!note) return;
+    note.readings = parseNumList(els.noteReadings.value);
+    if (state.ui.editingReading && !note.readings.includes(state.ui.editingReading)) { state.ui.editingReading = null; state.ui.editDraft = null; }
+    scheduleSave();
+    renderViewer();
+    scheduleAutoPull('readings');
+  }
+  function scheduleAutoPull(kind) {
+    const noteId = state.currentNoteId;
+    clearTimeout(state.pullTimers[kind]);
+    state.pullTimers[kind] = setTimeout(() => {
+      state.pullTimers[kind] = null;
+      if (state.view !== 'editor' || state.currentNoteId !== noteId) return;
+      const note = curNote();
+      if (!note) return;
+      const cur = note[kind] || [];
+      const pulledKey = kind === 'hymns' ? 'pulledHymns' : 'pulledReadings';
+      const pulled = state.ui[pulledKey] || [];
+      const newly = cur.filter(n => !pulled.includes(n));
+      state.ui[pulledKey] = cur.slice();
+      if (!newly.length) return;
+      const num = newly[newly.length - 1];
+      state.ui.tab = kind === 'hymns' ? 'hymn' : 'reading';
+      state.ui.addingHymn = false; state.ui.addingReading = false;
+      state.ui.editingHymn = null; state.ui.editingReading = null; state.ui.editDraft = null;
+      state.ui.photoMenu = null;
+      renderViewer(true);
+      requestAnimationFrame(() => scrollToCard(kind === 'hymns' ? 'hymn-card' : 'reading-card', num));
+    }, 430);
+  }
+  function syncHymnsInput() {
+    const note = curNote();
+    if (note && els.noteHymns) {
+      els.noteHymns.value = (note.hymns || []).join(', ');
+      state.ui.pulledHymns = (note.hymns || []).slice();
+    }
+  }
+  function syncReadingsInput() {
+    const note = curNote();
+    if (note && els.noteReadings) {
+      els.noteReadings.value = (note.readings || []).join(', ');
+      state.ui.pulledReadings = (note.readings || []).slice();
+    }
+  }
+
+  function setTab(tab) {
+    if (!['bible', 'hymn', 'reading'].includes(tab)) return;
+    if (tab !== state.ui.tab) {
+      state.ui.editingHymn = null; state.ui.editingReading = null;
+      state.ui.editDraft = null;
+      state.ui.addingHymn = false; state.ui.addingReading = false;
+      state.ui.photoMenu = null;
+    }
+    state.ui.tab = tab;
+    state.ui.lookupError = '';
+    renderViewer();
+  }
+
+  function selectRefByKey(key) {
+    const note = curNote();
+    if (!note) return;
+    const all = getNoteRefs(note);
+    const ref = all.find(r => r.key === key);
+    if (!ref) return;
+    state.ui.activeRef = ref;
+    state.ui.manualRef = ref;
+    state.ui.tab = 'bible';
+    state.ui.lookupError = '';
+    state.ui.lookupValue = '';
+    if (isNarrow()) state.ui.mobilePane = 'viewer';
+    updateMobilePane();
+    renderDetectBar();
+    renderViewer();
+  }
+
+  function applyRef(ref) {
+    if (!ref) return;
+    state.ui.activeRef = ref;
+    state.ui.manualRef = ref;
+    state.ui.tab = 'bible';
+    state.ui.lookupError = '';
+    state.ui.lookupValue = '';
+    if (isNarrow()) state.ui.mobilePane = 'viewer';
+    updateMobilePane();
+    renderDetectBar();
+    renderViewer(true);
+  }
+
+  function applyLookup() {
+    const input = $('#lookupInput');
+    const val = (input ? input.value : state.ui.lookupValue) || '';
+    const ref = parseLookup(val);
+    if (!ref) {
+      state.ui.lookupValue = val;
+      state.ui.lookupError = val.trim()
+        ? '구절을 찾을 수 없어요. 예: 요 3:16 · 시 23:1-6 · 대하 3:17'
+        : '성경 구절을 입력해 주세요. 예: 요 3:16';
+      renderViewer(true);
+      const again = $('#lookupInput');
+      if (again) again.focus();
+      return;
+    }
+    applyRef(ref);
+  }
+
+  function chapterStep(dir) {
+    const ref = state.ui.activeRef;
+    if (!ref || !state.bible) return;
+    const book = state.bible.books[ref.b];
+    const nc = ref.c + dir;
+    if (nc < 1 || nc > book.chapters.length) return;
+    applyRef(refWholeChapter(ref.b, nc));
+  }
+  function pickVerse(b, c, v) {
+    if (!state.bible || !state.bible.books[b]) return;
+    const ch = state.bible.books[b].chapters[c - 1];
+    if (!ch || !ch[v - 1]) return;
+    applyRef(refAt(b, c, v));
+  }
+
+  /* ------------------------------------------------------------
+     Editor — viewer rendering
+  ------------------------------------------------------------ */
+  function renderViewer(force) {
+    const note = curNote();
+    if (!note || !els.viewerBody) return;
+
+    const tabMap = { bible: els.tabBible, hymn: els.tabHymn, reading: els.tabReading };
+    Object.keys(tabMap).forEach(k => {
+      const b = tabMap[k]; if (!b) return;
+      const on = state.ui.tab === k;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    if (els.hymnBadge) { els.hymnBadge.hidden = !(note.hymns && note.hymns.length); els.hymnBadge.textContent = (note.hymns || []).length; }
+    if (els.readingBadge) { els.readingBadge.hidden = !(note.readings && note.readings.length); els.readingBadge.textContent = (note.readings || []).length; }
+
+    const tab = state.ui.tab;
+    const sigParts = [note.id, tab, state.ui.activeRef && state.ui.activeRef.key, state.ui.manualRef && state.ui.manualRef.key, state.ui.lookupError, state.bibleVersion];
+    if (tab !== 'bible') {
+      sigParts.push(note.hymns, note.readings, state.libVersion, state.photoVersion, state.ui.editingHymn, state.ui.editingReading, state.ui.addingHymn, state.ui.addingReading, state.ui.photoMenu, state.ui.editDraft);
+    }
+    const sig = JSON.stringify(sigParts);
+    if (!force && sig === state.ui.viewerSig) return;
+    state.ui.viewerSig = sig;
+
+    let html = '';
+    if (state.ui.tab === 'bible') html = bibleTabHTML(note);
+    else if (state.ui.tab === 'hymn') html = hymnTabHTML(note);
+    else html = readingTabHTML(note);
+    els.viewerBody.innerHTML = html;
+    els.viewerBody.scrollTop = 0;
+    applyVerseSize();
+  }
+
+  function bibleTabHTML(note) {
+    const meta = state.bible.meta;
+    const ref = state.ui.activeRef;
+    const lookup = '<div class="lookup-wrap">' +
+      '<div class="lookup-field">' + icon('search') +
+        '<input id="lookupInput" type="text" inputmode="search" enterkeyhint="search" autocomplete="off" spellcheck="false" placeholder="성경 찾기 · 예: 요 3:16, 시 23" value="' + esc(state.ui.lookupValue || '') + '" aria-label="성경 구절 찾기">' +
+        '<span class="lookup-hint">↵</span>' +
+      '</div>' +
+      (state.ui.lookupError ? '<div class="lookup-error">' + esc(state.ui.lookupError) + '</div>' : '') +
+    '</div>';
+
+    if (!ref) {
+      return lookup +
+        '<div class="empty-state">' +
+          '<div class="empty-art">' + icon('book') + '</div>' +
+          '<h3>본문 구절을 곁에 두세요</h3>' +
+          '<p>노트에 성경 구절을 적으면(예: <b>요3:16</b>, <b>대하 3:17</b>, <b>시 23:1-6</b>) 이곳에 바로 나타납니다.</p>' +
+          '<div class="empty-chips">' +
+            '<button class="ref-pill" data-action="example-ref" data-ref="요 3:16">요 3:16</button>' +
+            '<button class="ref-pill" data-action="example-ref" data-ref="시 23:1-6">시 23:1-6</button>' +
+            '<button class="ref-pill" data-action="example-ref" data-ref="대하 3:17">대하 3:17</button>' +
+            '<button class="ref-pill" data-action="example-ref" data-ref="창 1:1-3">창 1:1-3</button>' +
+          '</div>' +
+        '</div>';
+    }
+
+    const book = state.bible.books[ref.b];
+    const chVerses = book.chapters[ref.c - 1] || [];
+    const idx = clamp(Number(state.prefs.verseSize) || 0, 0, VERSE_SIZES.length - 1);
+    const titleHTML = esc(book.name) + ' <span class="ref-num">' + esc(ref.whole ? ref.c + '장' : refNumText(ref)) + '</span>';
+
+    const focusVerses = [];
+    if (ref.whole) chVerses.forEach((t, i) => focusVerses.push({ n: i + 1, t: t }));
+    else for (let v = ref.v1; v <= ref.v2; v++) { if (chVerses[v - 1] != null) focusVerses.push({ n: v, t: chVerses[v - 1] }); }
+
+    const hasContext = !ref.whole && chVerses.length > (ref.v2 - ref.v1 + 1);
+    const showNav = book.chapters.length > 1;
+    const lic = state.bibleSource === 'custom' ? (meta.license || '가져온 성경 데이터') : '퍼블릭 도메인';
+    const credit = [meta.translation, meta.copyright, lic].filter(Boolean).join(' · ');
+
+    let html = lookup +
+      '<div class="verse-head">' +
+        '<div><div class="eyebrow">성경 · ' + esc(meta.translation || '개역한글판 (1961)') + '</div><h2 class="ref-title">' + titleHTML + '</h2></div>' +
+        '<div class="font-ctrl" role="group" aria-label="본문 글자 크기">' +
+          '<button id="fontDec" data-action="font-dec" aria-label="글자 작게"' + (idx <= 0 ? ' disabled' : '') + '>A−</button>' +
+          '<button id="fontEnc" data-action="font-enc" aria-label="글자 크게"' + (idx >= VERSE_SIZES.length - 1 ? ' disabled' : '') + '>A+</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="focus-verse">' + focusVerses.map(v => '<p class="verse-text"><span class="vnum">' + v.n + '</span>' + esc(v.t) + '</p>').join('') + '</div>';
+
+    if (showNav) {
+      html += '<div class="context-head">' +
+        '<span class="context-title">' + esc(hasContext ? book.name + ' ' + ref.c + '장 전체' : '다른 장 보기') + '</span>' +
+        '<div class="chapter-nav">' +
+          '<button data-action="chapter-step" data-dir="-1"' + (ref.c <= 1 ? ' disabled' : '') + '>← ' + (ref.c - 1) + '장</button>' +
+          '<button data-action="chapter-step" data-dir="1"' + (ref.c >= book.chapters.length ? ' disabled' : '') + '>' + (ref.c + 1) + '장 →</button>' +
+        '</div>' +
+      '</div>';
+      if (hasContext) {
+        html += '<ol class="chapter-list">' + chVerses.map((t, i) => {
+          const v = i + 1;
+          const active = v >= ref.v1 && v <= ref.v2;
+          return '<li class="' + (active ? 'active' : '') + '"><button data-action="pick-verse" data-b="' + ref.b + '" data-c="' + ref.c + '" data-v="' + v + '"><span class="vnum">' + v + '</span><span>' + esc(t) + '</span></button></li>';
+        }).join('') + '</ol>';
+      }
+    }
+    html += '<div class="bible-credit"><span>' + esc(credit) + '</span><span>' + (state.bibleSource === 'custom' ? '내 기기에 저장된 성경' : '성경전서 개역한글판') + '</span></div>';
+    return html;
+  }
+
+  function renderLyrics(text) {
+    const t = String(text || '').trim();
+    if (!t) return '';
+    return t.split(/\n\s*\n+/).map(stanza =>
+      '<p class="stanza">' + esc(stanza).split('\n').map(l => l.trim()).filter(Boolean).join('<br>') + '</p>'
+    ).join('');
+  }
+
+  function hymnCardHTML(num) {
+    const h = state.hymns[num];
+    const photos = getPhotos('hymn', num);
+    const draft = (state.ui.editDraft && state.ui.editDraft.kind === 'hymn' && state.ui.editDraft.number === num) ? state.ui.editDraft : null;
+    if (state.ui.editingHymn === num) {
+      const e = h || {};
+      const dNum = draft ? draft.numberInput : (e.number || num);
+      const dTitle = draft ? draft.title : (e.title || '');
+      const dBody = draft ? draft.body : (e.lyrics || '');
+      return '<div class="content-card edit-card" data-number="' + esc(num) + '">' +
+        (h && h.example ? '<p class="fine edit-guide">예시로 들어 있는 가사입니다. 실제 찬송가 가사로 바꾼 뒤 저장해 주세요.</p>' : '') +
+        '<div class="edit-grid">' +
+          '<label class="field"><span class="field-label">번호</span><input class="field-control" id="editHymnNumber" inputmode="numeric" maxlength="3" autocomplete="off" value="' + esc(dNum) + '"></label>' +
+          '<label class="field"><span class="field-label">제목</span><input class="field-control" id="editHymnTitle" type="text" autocomplete="off" placeholder="찬송가 제목 (선택)" value="' + esc(dTitle) + '"></label>' +
+        '</div>' +
+        '<label class="field"><span class="field-label">가사</span><textarea class="field-control edit-textarea" id="editHymnLyrics" placeholder="찬송가 가사를 여기에 붙여 넣으세요.&#10;빈 줄로 절을 구분합니다.">' + esc(dBody) + '</textarea></label>' +
+        '<div class="edit-photo-sec"><span class="field-label">사진</span>' +
+          renderPhotoGrid('hymn', num, photos) +
+          photoEditControlsHTML('hymn', num) +
+        '</div>' +
+        '<div class="edit-actions"><button class="btn btn-soft btn-sm" data-action="hymn-edit-cancel">취소</button><button class="btn btn-primary btn-sm" data-action="hymn-save" data-number="' + esc(num) + '">' + icon('check') + ' 저장</button></div>' +
+      '</div>';
+    }
+    const photoHTML = renderPhotoGrid('hymn', num, photos);
+    const foot = '<div class="card-media-foot">' + photoFootHTML('hymn', num) + '</div>';
+    if ((h && (h.lyrics || h.title)) || photos.length) {
+      const title = (h && h.title) || ('찬송가 ' + num);
+      const subBits = (h && h.example ? '<span class="tag gold">예시</span>' : '') + '<span>찬송가 ' + esc(num) + '번</span>' + (photos.length ? ' <span class="photo-count-badge">' + icon('camera') + ' 사진 ' + photos.length + '장</span>' : '');
+      return '<article class="hymn-card" data-number="' + esc(num) + '">' +
+        '<div class="hymn-head">' +
+          '<div class="num-badge">' + esc(num) + '</div>' +
+          '<div class="hymn-head-text">' +
+            '<h3 class="hymn-title">' + esc(title) + '</h3>' +
+            '<div class="hymn-sub">' + subBits + '</div>' +
+          '</div>' +
+          '<div class="card-actions">' +
+            '<button class="icon-btn plain sm" data-action="hymn-edit" data-number="' + esc(num) + '" title="가사·사진 편집" aria-label="찬송가 ' + esc(num) + ' 편집">' + icon('edit') + '</button>' +
+            '<button class="icon-btn plain sm" data-action="hymn-remove" data-number="' + esc(num) + '" title="이 노트에서 빼기" aria-label="찬송가 ' + esc(num) + ' 빼기">' + icon('x') + '</button>' +
+          '</div>' +
+        '</div>' +
+        photoHTML +
+        (h && h.lyrics ? '<div class="hymn-lyrics">' + renderLyrics(h.lyrics) + '</div>' : '') +
+        foot +
+      '</article>';
+    }
+    const menuOpen = state.ui.photoMenu && state.ui.photoMenu.kind === 'hymn' && String(state.ui.photoMenu.number) === String(num);
+    return '<article class="hymn-card" data-number="' + esc(num) + '">' +
+      '<div class="hymn-head">' +
+        '<div class="num-badge">' + esc(num) + '</div>' +
+        '<div class="hymn-head-text"><h3 class="hymn-title">찬송가 ' + esc(num) + '</h3><div class="hymn-sub"><span>아직 가사와 사진이 없어요</span></div></div>' +
+        '<div class="card-actions"><button class="icon-btn plain sm" data-action="hymn-remove" data-number="' + esc(num) + '" title="이 노트에서 빼기" aria-label="찬송가 ' + esc(num) + ' 빼기">' + icon('x') + '</button></div>' +
+      '</div>' +
+      '<div class="empty-paste"><p>찬송가 사진을 찍어 두거나 가사를 붙여 넣으면 예배 때 바로 볼 수 있어요.</p>' +
+        '<div class="empty-actions">' +
+          '<button class="btn btn-primary btn-sm" data-action="photo-add-open" data-kind="hymn" data-number="' + esc(num) + '">' + icon('camera') + ' 사진 찍기 / 올리기</button>' +
+          '<button class="btn btn-soft btn-sm" data-action="hymn-edit" data-number="' + esc(num) + '">' + icon('edit') + ' 가사 붙여넣기</button>' +
+        '</div>' +
+        (menuOpen ? '<div style="margin-top:10px;text-align:left">' + photoChoiceRowHTML('hymn', num) + '</div>' : '') +
+      '</div>' +
+    '</article>';
+  }
+
+  function hymnTabHTML(note) {
+    const nums = note.hymns || [];
+    let html = '<div class="tab-head"><div><div class="eyebrow">찬송가</div><h2 class="pane-title">이 노트의 찬송</h2></div>' +
+      '<button class="btn btn-soft btn-sm" data-action="hymn-add-open">' + icon('plus') + ' 찬송가 추가</button></div>';
+    if (state.ui.addingHymn) {
+      html += '<div class="add-row"><input id="newHymnInput" class="field-control" inputmode="numeric" maxlength="3" placeholder="찬송가 번호 (예: 310)" autocomplete="off" aria-label="추가할 찬송가 번호"><button class="btn btn-primary btn-sm" data-action="hymn-add-submit">추가</button><button class="btn btn-soft btn-sm" data-action="hymn-add-cancel">취소</button></div>';
+    }
+    if (!nums.length) {
+      if (!state.ui.addingHymn) {
+        html += '<div class="empty-state"><div class="empty-art">' + icon('music') + '</div><h3>아직 연결된 찬송가가 없어요</h3><p>이 노트에 부른 찬송가 번호를 추가하고, 가사를 붙여 넣어 두세요. 찬송가 가사는 직접 입력해 보관합니다.</p><div class="empty-chips"><button class="btn btn-primary btn-sm" data-action="hymn-add-open">' + icon('plus') + ' 찬송가 추가</button></div></div>';
+      }
+      return html;
+    }
+    html += '<div class="chip-row">' + nums.map(n => '<button class="num-chip" data-action="hymn-chip" data-number="' + esc(n) + '">찬송가 ' + esc(n) + '</button>').join('') + '</div>';
+    nums.forEach(num => { html += hymnCardHTML(num); });
+    return html;
+  }
+
+  function roleFromLabel(label) {
+    const l = String(label || '').trim();
+    if (/^(인도자|인도|집례|설교자|진행|L)$/i.test(l)) return 'leader';
+    if (/^(회중|응답|R)$/i.test(l)) return 'people';
+    if (/^(모두|다같이|다함께|함께)$/.test(l)) return 'all';
+    return null;
+  }
+
+  function parseReadingLines(text) {
+    const lines = String(text || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    if (!lines.length) return [];
+    const prefixRe = /^([가-힣A-Za-z]+)\s*[:：]\s*(.*)$/;
+    const hasPrefix = lines.some(l => { const m = l.match(prefixRe); return !!(m && roleFromLabel(m[1])); });
+    const out = []; let toggle = 0;
+    for (const line of lines) {
+      const m = line.match(prefixRe);
+      const role = m ? roleFromLabel(m[1]) : null;
+      if (m && role) { out.push({ role: role, text: m[2] }); continue; }
+      if (!hasPrefix) { out.push({ role: toggle % 2 === 0 ? 'leader' : 'people', text: line }); toggle++; }
+      else out.push({ role: 'plain', text: line });
+    }
+    return out;
+  }
+
+  function readingCardHTML(num) {
+    const r = state.readings[num];
+    const photos = getPhotos('reading', num);
+    const draft = (state.ui.editDraft && state.ui.editDraft.kind === 'reading' && state.ui.editDraft.number === num) ? state.ui.editDraft : null;
+    if (state.ui.editingReading === num) {
+      const e = r || {};
+      const dNum = draft ? draft.numberInput : (e.number || num);
+      const dTitle = draft ? draft.title : (e.title || '');
+      const dBody = draft ? draft.body : (e.text || '');
+      return '<div class="content-card edit-card" data-number="' + esc(num) + '">' +
+        (r && r.example ? '<p class="fine edit-guide">예시로 들어 있는 교독문입니다. 내 교독문으로 바꾼 뒤 저장해 주세요.</p>' : '') +
+        '<div class="edit-grid">' +
+          '<label class="field"><span class="field-label">번호</span><input class="field-control" id="editReadingNumber" inputmode="numeric" maxlength="3" autocomplete="off" value="' + esc(dNum) + '"></label>' +
+          '<label class="field"><span class="field-label">제목</span><input class="field-control" id="editReadingTitle" type="text" autocomplete="off" placeholder="예: 시편 23편" value="' + esc(dTitle) + '"></label>' +
+        '</div>' +
+        '<p class="fine edit-guide">줄마다 <b>인도자:</b> · <b>회중:</b> · <b>모두:</b> 로 시작하면 역할별로 나뉘어 표시됩니다. 표시가 없으면 인도자와 회중이 번갈아 읽습니다.</p>' +
+        '<label class="field"><span class="field-label">본문</span><textarea class="field-control edit-textarea" id="editReadingText" placeholder="인도자: ...&#10;회중: ...&#10;모두: 아멘.">' + esc(dBody) + '</textarea></label>' +
+        '<div class="edit-photo-sec"><span class="field-label">사진</span>' +
+          renderPhotoGrid('reading', num, photos) +
+          photoEditControlsHTML('reading', num) +
+        '</div>' +
+        '<div class="edit-actions"><button class="btn btn-soft btn-sm" data-action="reading-edit-cancel">취소</button><button class="btn btn-primary btn-sm" data-action="reading-save" data-number="' + esc(num) + '">' + icon('check') + ' 저장</button></div>' +
+      '</div>';
+    }
+    const roleNames = { leader: '인도자', people: '회중', all: '모두', plain: '' };
+    const photoHTML = renderPhotoGrid('reading', num, photos);
+    const foot = '<div class="card-media-foot">' + photoFootHTML('reading', num) + '</div>';
+    if ((r && (r.text || r.title)) || photos.length) {
+      const rows = r && r.text ? parseReadingLines(r.text).map(x =>
+        '<div class="rr-line ' + x.role + '"><span class="rr-role">' + roleNames[x.role] + '</span><p class="rr-text">' + esc(x.text) + '</p></div>'
+      ).join('') : '';
+      const subBits = (r && r.example ? '<span class="tag gold">예시</span>' : '') + '<span>교독문 ' + esc(num) + '번</span>' + (photos.length ? ' <span class="photo-count-badge">' + icon('camera') + ' 사진 ' + photos.length + '장</span>' : '');
+      return '<article class="reading-card" data-number="' + esc(num) + '">' +
+        '<div class="reading-head">' +
+          '<div class="num-badge gold">' + esc(num) + '</div>' +
+          '<div class="reading-head-text">' +
+            '<h3 class="reading-title">' + esc((r && r.title) || ('교독문 ' + num)) + '</h3>' +
+            '<div class="reading-sub">' + subBits + '</div>' +
+          '</div>' +
+          '<div class="card-actions">' +
+            '<button class="icon-btn plain sm" data-action="reading-edit" data-number="' + esc(num) + '" title="본문·사진 편집" aria-label="교독문 ' + esc(num) + ' 편집">' + icon('edit') + '</button>' +
+            '<button class="icon-btn plain sm" data-action="reading-remove" data-number="' + esc(num) + '" title="이 노트에서 빼기" aria-label="교독문 ' + esc(num) + ' 빼기">' + icon('x') + '</button>' +
+          '</div>' +
+        '</div>' +
+        photoHTML +
+        (rows ? '<div class="reading-body">' + rows + '</div>' : '') +
+        foot +
+      '</article>';
+    }
+    const menuOpen = state.ui.photoMenu && state.ui.photoMenu.kind === 'reading' && String(state.ui.photoMenu.number) === String(num);
+    return '<article class="reading-card" data-number="' + esc(num) + '">' +
+      '<div class="reading-head">' +
+        '<div class="num-badge gold">' + esc(num) + '</div>' +
+        '<div class="reading-head-text"><h3 class="reading-title">교독문 ' + esc(num) + '</h3><div class="reading-sub"><span>아직 본문과 사진이 없어요</span></div></div>' +
+        '<div class="card-actions"><button class="icon-btn plain sm" data-action="reading-remove" data-number="' + esc(num) + '" title="이 노트에서 빼기" aria-label="교독문 ' + esc(num) + ' 빼기">' + icon('x') + '</button></div>' +
+      '</div>' +
+      '<div class="empty-paste"><p>교독문 사진을 찍어 두거나 본문을 붙여 넣으면 인도자와 회중의 차례대로 보여 드려요.</p>' +
+        '<div class="empty-actions">' +
+          '<button class="btn btn-primary btn-sm" data-action="photo-add-open" data-kind="reading" data-number="' + esc(num) + '">' + icon('camera') + ' 사진 찍기 / 올리기</button>' +
+          '<button class="btn btn-soft btn-sm" data-action="reading-edit" data-number="' + esc(num) + '">' + icon('edit') + ' 본문 붙여넣기</button>' +
+        '</div>' +
+        (menuOpen ? '<div style="margin-top:10px;text-align:left">' + photoChoiceRowHTML('reading', num) + '</div>' : '') +
+      '</div>' +
+    '</article>';
+  }
+
+  function readingTabHTML(note) {
+    const nums = note.readings || [];
+    let html = '<div class="tab-head"><div><div class="eyebrow">교독문</div><h2 class="pane-title">이 노트의 교독문</h2></div>' +
+      '<button class="btn btn-soft btn-sm" data-action="reading-add-open">' + icon('plus') + ' 교독문 추가</button></div>';
+    if (state.ui.addingReading) {
+      html += '<div class="add-row"><input id="newReadingInput" class="field-control" inputmode="numeric" maxlength="3" placeholder="교독문 번호 (예: 15)" autocomplete="off" aria-label="추가할 교독문 번호"><button class="btn btn-primary btn-sm" data-action="reading-add-submit">추가</button><button class="btn btn-soft btn-sm" data-action="reading-add-cancel">취소</button></div>';
+    }
+    if (!nums.length) {
+      if (!state.ui.addingReading) {
+        html += '<div class="empty-state"><div class="empty-art">' + icon('users') + '</div><h3>아직 연결된 교독문이 없어요</h3><p>이 노트에 읽은 교독문 번호를 추가하고, 본문을 붙여 넣어 두세요. 인도자와 회중의 차례가 보기 좋게 나뉩니다.</p><div class="empty-chips"><button class="btn btn-primary btn-sm" data-action="reading-add-open">' + icon('plus') + ' 교독문 추가</button></div></div>';
+      }
+      return html;
+    }
+    html += '<div class="chip-row">' + nums.map(n => '<button class="num-chip" data-action="reading-chip" data-number="' + esc(n) + '">교독문 ' + esc(n) + '</button>').join('') + '</div>';
+    nums.forEach(num => { html += readingCardHTML(num); });
+    return html;
+  }
+
+  /* ------------------------------------------------------------
+     Hymns / readings — note level actions
+  ------------------------------------------------------------ */
+  function addHymnFromInput() {
+    const note = curNote(); if (!note) return;
+    const input = $('#newHymnInput');
+    const nums = parseNumList(input ? input.value : '');
+    if (!nums.length) { showToast('찬송가 번호를 숫자로 입력해 주세요'); if (input) input.focus(); return; }
+    const num = nums[0];
+    if (note.hymns.includes(num)) { showToast('찬송가 ' + num + '은 이미 연결되어 있어요'); return; }
+    note.hymns.push(num);
+    state.ui.addingHymn = false;
+    state.ui.editingHymn = state.hymns[num] ? null : num;
+    state.ui.editDraft = state.ui.editingHymn ? { kind: 'hymn', number: num, numberInput: num, title: '', body: '' } : null;
+    syncHymnsInput(); scheduleSave(); renderViewer(true);
+    requestAnimationFrame(() => scrollToCard('hymn-card', num));
+    showToast('찬송가 ' + num + '을 추가했습니다');
+  }
+
+  function saveHymnFromForm(oldNum) {
+    const note = curNote(); if (!note) return;
+    const numInput = $('#editHymnNumber'), titleInput = $('#editHymnTitle'), lyricsInput = $('#editHymnLyrics');
+    const parsed = parseNumList(numInput ? numInput.value : oldNum);
+    const newNum = parsed[0] || oldNum;
+    const title = (titleInput ? titleInput.value : '').trim();
+    const lyrics = (lyricsInput ? lyricsInput.value : '').replace(/\r\n/g, '\n').trim();
+    const photos = getPhotos('hymn', oldNum);
+    if (!lyrics && !title && !photos.length) { showToast('제목이나 가사를 입력하거나 사진을 추가해 주세요'); return; }
+    if (newNum !== oldNum) {
+      const idx = note.hymns.indexOf(oldNum);
+      if (idx >= 0) note.hymns[idx] = newNum;
+      note.hymns = Array.from(new Set(note.hymns));
+      if (state.hymns[oldNum]) delete state.hymns[oldNum];
+      reassignPhotos('hymn', oldNum, newNum);
+    }
+    state.hymns[newNum] = { number: newNum, title: title, lyrics: lyrics, example: false, updatedAt: Date.now() };
+    state.libVersion++;
+    state.ui.editingHymn = null;
+    state.ui.editDraft = null;
+    syncHymnsInput();
+    saveJSON(K.hymns, state.hymns);
+    scheduleSave();
+    renderViewer(true);
+    updateNav();
+    showToast('찬송가 ' + newNum + '을 저장했습니다');
+  }
+
+  function removeHymn(num) {
+    const note = curNote(); if (!note) return;
+    note.hymns = note.hymns.filter(x => x !== num);
+    if (state.ui.editingHymn === num) { state.ui.editingHymn = null; state.ui.editDraft = null; }
+    syncHymnsInput(); scheduleSave(); renderViewer(true);
+    showToast('찬송가 ' + num + '을 이 노트에서 뺐습니다');
+  }
+
+  function addReadingFromInput() {
+    const note = curNote(); if (!note) return;
+    const input = $('#newReadingInput');
+    const nums = parseNumList(input ? input.value : '');
+    if (!nums.length) { showToast('교독문 번호를 숫자로 입력해 주세요'); if (input) input.focus(); return; }
+    const num = nums[0];
+    if (note.readings.includes(num)) { showToast('교독문 ' + num + '은 이미 연결되어 있어요'); return; }
+    note.readings.push(num);
+    state.ui.addingReading = false;
+    state.ui.editingReading = state.readings[num] ? null : num;
+    state.ui.editDraft = state.ui.editingReading ? { kind: 'reading', number: num, numberInput: num, title: '', body: '' } : null;
+    syncReadingsInput(); scheduleSave(); renderViewer(true);
+    requestAnimationFrame(() => scrollToCard('reading-card', num));
+    showToast('교독문 ' + num + '을 추가했습니다');
+  }
+
+  function saveReadingFromForm(oldNum) {
+    const note = curNote(); if (!note) return;
+    const numInput = $('#editReadingNumber'), titleInput = $('#editReadingTitle'), textInput = $('#editReadingText');
+    const parsed = parseNumList(numInput ? numInput.value : oldNum);
+    const newNum = parsed[0] || oldNum;
+    const title = (titleInput ? titleInput.value : '').trim();
+    const textVal = (textInput ? textInput.value : '').replace(/\r\n/g, '\n').trim();
+    const photos = getPhotos('reading', oldNum);
+    if (!textVal && !photos.length) { showToast('본문을 입력하거나 사진을 추가해 주세요'); return; }
+    if (newNum !== oldNum) {
+      const idx = note.readings.indexOf(oldNum);
+      if (idx >= 0) note.readings[idx] = newNum;
+      note.readings = Array.from(new Set(note.readings));
+      if (state.readings[oldNum]) delete state.readings[oldNum];
+      reassignPhotos('reading', oldNum, newNum);
+    }
+    state.readings[newNum] = { number: newNum, title: title, text: textVal, example: false, updatedAt: Date.now() };
+    state.libVersion++;
+    state.ui.editingReading = null;
+    state.ui.editDraft = null;
+    syncReadingsInput();
+    saveJSON(K.readings, state.readings);
+    scheduleSave();
+    renderViewer(true);
+    updateNav();
+    showToast('교독문 ' + newNum + '을 저장했습니다');
+  }
+
+  function removeReading(num) {
+    const note = curNote(); if (!note) return;
+    note.readings = note.readings.filter(x => x !== num);
+    if (state.ui.editingReading === num) { state.ui.editingReading = null; state.ui.editDraft = null; }
+    syncReadingsInput(); scheduleSave(); renderViewer(true);
+    showToast('교독문 ' + num + '을 이 노트에서 뺐습니다');
+  }
+
+  /* ------------------------------------------------------------
+     Library view (hymns / readings manager)
+  ------------------------------------------------------------ */
+  function libThumbRowHTML(kind, number, photos) {
+    if (!photos || !photos.length) return '';
+    const p0 = photos[0];
+    return '<div class="lib-thumb-row">' +
+      '<button type="button" class="lib-thumb-btn" data-action="photo-open" data-kind="' + kind + '" data-number="' + esc(number) + '" data-photo="' + esc(p0.id) + '" title="사진 크게 보기" aria-label="' + esc(number) + ' 사진 크게 보기"><img src="' + p0.dataUrl + '" alt=""></button>' +
+      '<span class="lib-photo-chip">' + icon('camera') + ' 사진 ' + photos.length + '장</span>' +
+    '</div>';
+  }
+
+  function renderLibrary() {
+    const kind = state.libraryKind;
+    const isHymn = kind === 'hymns';
+    const pk = isHymn ? 'hymn' : 'reading';
+    els.libTitle.textContent = isHymn ? '찬송가 보관함' : '교독문 보관함';
+    els.libSub.textContent = isHymn
+      ? '예배 때 부른 찬송가 가사와 사진을 직접 모아 두세요. 사진은 이 기기에만 저장됩니다.'
+      : '인도자와 회중이 번갈아 읽는 교독문 본문과 사진을 직접 모아 두세요. 사진은 이 기기에만 저장됩니다.';
+    els.libNewBtn.querySelector('span').textContent = isHymn ? '새 찬송가' : '새 교독문';
+    $$('.lib-tab').forEach(b => b.classList.toggle('active', b.dataset.kind === kind));
+
+    const store = isHymn ? state.hymns : state.readings;
+    const photoNums = Object.keys(state.photos[pk] || {}).filter(n => !store[n] && getPhotos(pk, n).length);
+    const items = Object.values(store).concat(photoNums.map(n => ({ number: n, title: '', photoOnly: true })))
+      .sort((a, b) => String(a.number).localeCompare(String(b.number), 'ko', { numeric: true }));
+    if (!items.length) {
+      els.libGrid.innerHTML = '<div style="grid-column:1/-1"><div class="empty-state"><div class="empty-art">' + icon(isHymn ? 'music' : 'users') + '</div><h3>' + (isHymn ? '아직 저장된 찬송가가 없어요' : '아직 저장된 교독문이 없어요') + '</h3><p>' + (isHymn ? '찬송가 사진을 찍어 두거나 가사를 붙여 넣어 보세요. 노트에서 번호로 불러올 수 있어요.' : '교독문 사진을 찍어 두거나 본문을 붙여 넣어 보세요. 노트에서 번호로 불러올 수 있어요.') + '</p><div class="empty-chips"><button class="btn btn-primary btn-sm" data-action="lib-new">' + icon('plus') + (isHymn ? ' 새 찬송가' : ' 새 교독문') + '</button></div></div></div>';
+      return;
+    }
+    let html = items.map(item => {
+      const isExample = !!item.example;
+      const photos = getPhotos(pk, item.number);
+      if (isHymn) {
+        const preview = String(item.lyrics || '').replace(/\n+/g, ' ').slice(0, 130) || (photos.length ? '' : '가사가 비어 있습니다.');
+        return '<article class="lib-card">' +
+          '<div class="lib-card-top"><div class="num-badge">' + esc(item.number) + '</div>' +
+            '<div class="lib-foot-actions">' +
+              '<button class="icon-btn plain sm" data-action="lib-edit" data-kind="hymns" data-number="' + esc(item.number) + '" title="편집" aria-label="찬송가 ' + esc(item.number) + ' 편집">' + icon('edit') + '</button>' +
+              '<button class="icon-btn plain sm" data-action="lib-delete-ask" data-kind="hymns" data-number="' + esc(item.number) + '" title="삭제" aria-label="찬송가 ' + esc(item.number) + ' 삭제">' + icon('trash') + '</button>' +
+            '</div>' +
+          '</div>' +
+          '<h3>' + esc(item.title || ('찬송가 ' + item.number)) + '</h3>' +
+          (preview ? '<p class="lib-preview">' + esc(preview) + '</p>' : '<div style="flex-grow:1"></div>') +
+          libThumbRowHTML('hymn', item.number, photos) +
+          '<div class="lib-foot"><span>' + (isExample ? '<span class="tag gold">예시</span>' : '찬송가 ' + esc(item.number) + '번') + '</span><span class="fine">' + (item.lyrics ? '가사 있음' : (photos.length ? '사진만 있음' : '가사 없음')) + '</span></div>' +
+        '</article>';
+      }
+      const preview = String(item.text || '').replace(/\n+/g, ' ').slice(0, 130) || (photos.length ? '' : '본문이 비어 있습니다.');
+      return '<article class="lib-card">' +
+        '<div class="lib-card-top"><div class="num-badge gold">' + esc(item.number) + '</div>' +
+          '<div class="lib-foot-actions">' +
+            '<button class="icon-btn plain sm" data-action="lib-edit" data-kind="readings" data-number="' + esc(item.number) + '" title="편집" aria-label="교독문 ' + esc(item.number) + ' 편집">' + icon('edit') + '</button>' +
+            '<button class="icon-btn plain sm" data-action="lib-delete-ask" data-kind="readings" data-number="' + esc(item.number) + '" title="삭제" aria-label="교독문 ' + esc(item.number) + ' 삭제">' + icon('trash') + '</button>' +
+          '</div>' +
+        '</div>' +
+        '<h3>' + esc(item.title || ('교독문 ' + item.number)) + '</h3>' +
+        (preview ? '<p class="lib-preview">' + esc(preview) + '</p>' : '<div style="flex-grow:1"></div>') +
+        libThumbRowHTML('reading', item.number, photos) +
+        '<div class="lib-foot"><span>' + (isExample ? '<span class="tag gold">예시</span>' : '교독문 ' + esc(item.number) + '번') + '</span><span class="fine">' + (item.text ? '본문 있음' : (photos.length ? '사진만 있음' : '본문 없음')) + '</span></div>' +
+      '</article>';
+    }).join('');
+    html += '<button class="lib-card add-card note-card" data-action="lib-new" style="align-items:center;justify-content:center;gap:10px;border-style:dashed;background:transparent;box-shadow:none;cursor:pointer">' +
+      '<span class="add-card-icon">' + icon('plus') + '</span><span class="add-card-title">' + (isHymn ? '새 찬송가 추가' : '새 교독문 추가') + '</span></button>';
+    els.libGrid.innerHTML = html;
+  }
+
+  function openLibForm(kind, number) {
+    state.modalKind = 'libform';
+    const isHymn = kind === 'hymns';
+    const pk = isHymn ? 'hymn' : 'reading';
+    const store = isHymn ? state.hymns : state.readings;
+    const item = number ? store[number] : null;
+    const editing = !!number;
+    state.modalPhotos = number ? getPhotos(pk, number).map(p => Object.assign({}, p)) : [];
+    state.modalDeletedPhotoIds = [];
+    const title = isHymn ? (editing ? '찬송가 편집' : '새 찬송가') : (editing ? '교독문 편집' : '새 교독문');
+    const photoSection =
+      '<div class="field"><span class="field-label">사진 (선택) · 찍거나 앨범에서 고르기</span>' +
+        '<div id="libPhotoList" class="modal-photo-list"></div>' +
+        '<div class="photo-add-controls">' +
+          '<button type="button" class="btn btn-soft btn-sm" data-action="photo-pick" data-mode="camera" data-kind="' + pk + '" data-number="">' + icon('camera') + ' 카메라로 찍기</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="photo-pick" data-mode="gallery" data-kind="' + pk + '" data-number="">' + icon('image') + ' 앨범에서 고르기</button>' +
+        '</div>' +
+      '</div>';
+    let fields;
+    if (isHymn) {
+      fields =
+        '<div class="edit-grid">' +
+          '<label class="field"><span class="field-label">번호</span><input class="field-control" id="libNum" inputmode="numeric" maxlength="3" autocomplete="off" value="' + esc(item ? item.number : (number || '')) + '"' + (editing ? ' readonly' : '') + '></label>' +
+          '<label class="field"><span class="field-label">제목</span><input class="field-control" id="libTitleInput" type="text" autocomplete="off" placeholder="찬송가 제목 (선택)" value="' + esc(item ? item.title : '') + '"></label>' +
+        '</div>' +
+        '<label class="field"><span class="field-label">가사</span><textarea class="field-control" id="libText" placeholder="찬송가 가사를 붙여 넣으세요.&#10;빈 줄로 절을 구분합니다.">' + esc(item ? item.lyrics : '') + '</textarea></label>' +
+        photoSection;
+    } else {
+      fields =
+        '<div class="edit-grid">' +
+          '<label class="field"><span class="field-label">번호</span><input class="field-control" id="libNum" inputmode="numeric" maxlength="3" autocomplete="off" value="' + esc(item ? item.number : (number || '')) + '"' + (editing ? ' readonly' : '') + '></label>' +
+          '<label class="field"><span class="field-label">제목</span><input class="field-control" id="libTitleInput" type="text" autocomplete="off" placeholder="예: 시편 23편" value="' + esc(item ? item.title : '') + '"></label>' +
+        '</div>' +
+        '<p class="fine edit-guide">줄마다 <b>인도자:</b> · <b>회중:</b> · <b>모두:</b> 로 시작하면 역할별로 나뉘어 표시됩니다. 표시가 없으면 인도자와 회중이 번갈아 읽습니다.</p>' +
+        '<label class="field"><span class="field-label">본문</span><textarea class="field-control" id="libText" placeholder="인도자: ...&#10;회중: ...&#10;모두: 아멘.">' + esc(item ? item.text : '') + '</textarea></label>' +
+        photoSection;
+    }
+    els.modalRoot.innerHTML = '<div class="modal-backdrop"><div class="modal" role="dialog" aria-modal="true" aria-label="' + esc(title) + '">' +
+      '<div class="modal-head"><div><div class="eyebrow">' + (isHymn ? 'Hymn' : 'Responsive Reading') + '</div><h2 class="modal-title">' + esc(title) + '</h2></div>' +
+      '<button class="icon-btn plain sm" data-action="modal-close" aria-label="닫기">' + icon('x') + '</button></div>' +
+      '<form id="libForm" data-kind="' + kind + '" data-old="' + esc(number || '') + '">' + fields +
+        (item && item.example ? '<p class="fine" style="margin-bottom:12px">예시로 들어 있는 내용입니다. 내 자료로 바꾼 뒤 저장해 주세요.</p>' : '') +
+        '<div class="modal-foot"><button type="button" class="btn btn-soft" data-action="modal-close">취소</button><button type="submit" class="btn btn-primary">' + icon('check') + ' 저장</button></div>' +
+      '</form>' +
+    '</div></div>';
+    const form = els.modalRoot.querySelector('#libForm');
+    if (form) form.addEventListener('submit', e => { e.preventDefault(); saveLibForm(kind, number); });
+    renderLibPhotoList();
+    const focusEl = editing ? $('#libTitleInput') : $('#libNum');
+    if (focusEl) focusEl.focus();
+  }
+
+  function applyModalPhotos(kind, number) {
+    const deleted = state.modalDeletedPhotoIds || [];
+    deleted.forEach(id => { removePhotoFromState(id); idbPhotoDelete(id).catch(() => {}); });
+    const temps = (state.modalPhotos || []).filter(p => p.temp);
+    temps.forEach(p => {
+      const rec = { id: 'ph_' + uid(), kind: kind, number: String(number), dataUrl: p.dataUrl, width: p.width, height: p.height, bytes: p.bytes, createdAt: Date.now() };
+      addPhotoToState(rec);
+      idbPhotoPut(rec).catch(() => {});
+    });
+    state.modalPhotos = [];
+    state.modalDeletedPhotoIds = [];
+    if (deleted.length || temps.length) state.photoVersion++;
+  }
+
+  function saveLibForm(kind, oldNumber) {
+    const isHymn = kind === 'hymns';
+    const pk = isHymn ? 'hymn' : 'reading';
+    const parsed = parseNumList($('#libNum') ? $('#libNum').value : '');
+    const num = parsed[0] || oldNumber;
+    const title = ($('#libTitleInput') ? $('#libTitleInput').value : '').trim();
+    const textVal = ($('#libText') ? $('#libText').value : '').replace(/\r\n/g, '\n').trim();
+    const photosToSave = (state.modalPhotos || []).length;
+    if (!num) { showToast('번호를 숫자로 입력해 주세요'); return; }
+    if (!textVal && !title && !photosToSave) { showToast(isHymn ? '가사를 입력하거나 사진을 추가해 주세요' : '본문을 입력하거나 사진을 추가해 주세요'); return; }
+    const store = isHymn ? state.hymns : state.readings;
+    if (oldNumber && oldNumber !== num) {
+      delete store[oldNumber];
+      reassignPhotos(pk, oldNumber, num);
+      let notesChanged = false;
+      state.notes.forEach(n => {
+        if (isHymn && n.hymns.includes(oldNumber)) { n.hymns = Array.from(new Set(n.hymns.map(x => x === oldNumber ? num : x))); notesChanged = true; }
+        if (!isHymn && n.readings.includes(oldNumber)) { n.readings = Array.from(new Set(n.readings.map(x => x === oldNumber ? num : x))); notesChanged = true; }
+      });
+      if (notesChanged) saveJSON(K.notes, state.notes);
+    }
+    store[num] = isHymn
+      ? { number: num, title: title, lyrics: textVal, example: false, updatedAt: Date.now() }
+      : { number: num, title: title, text: textVal, example: false, updatedAt: Date.now() };
+    saveJSON(isHymn ? K.hymns : K.readings, store);
+    applyModalPhotos(pk, num);
+    state.libVersion++;
+    closeModal();
+    updateNav();
+    if (state.view === 'library') renderLibrary();
+    if (state.view === 'editor') { syncHymnsInput(); syncReadingsInput(); renderViewer(true); }
+    showToast('저장했습니다');
+  }
+
+  function askDeleteLib(kind, number) {
+    const isHymn = kind === 'hymns';
+    const pk = isHymn ? 'hymn' : 'reading';
+    const store = isHymn ? state.hymns : state.readings;
+    const item = store[number];
+    const photosN = getPhotos(pk, number).length;
+    if (!item && !photosN) return;
+    const name = (item && item.title) || ((isHymn ? '찬송가 ' : '교독문 ') + number);
+    const extra = photosN ? ' 연결된 사진 ' + photosN + '장도 함께 지워집니다.' : '';
+    openConfirm({
+      title: '보관함에서 삭제할까요?',
+      message: '"' + name + '" 내용을 보관함에서 지웁니다.' + extra + ' 노트에 연결된 번호는 그대로 남습니다.',
+      confirmText: '삭제',
+      danger: true,
+      onConfirm: () => {
+        if (store[number]) { delete store[number]; saveJSON(isHymn ? K.hymns : K.readings, store); }
+        deletePhotosOf(pk, number);
+        state.libVersion++;
+        updateNav();
+        if (state.view === 'library') renderLibrary();
+        if (state.view === 'editor') renderViewer(true);
+        showToast('보관함에서 삭제했습니다');
+      }
+    });
+  }
+
+  /* ------------------------------------------------------------
+     Modals — confirm / backup / quick jump
+  ------------------------------------------------------------ */
+  function closeModal() {
+    if (!els.modalRoot) return;
+    if (state.modalKind === 'welcome' && !state.prefs.ownerPrompted) {
+      state.prefs.ownerPrompted = true;
+      savePrefs();
+      updateOwnerUI();
+    }
+    if (state.modalKind === 'libform') { state.modalPhotos = []; state.modalDeletedPhotoIds = []; }
+    els.modalRoot.innerHTML = '';
+    state.pendingConfirm = null;
+    state.modalKind = null;
+  }
+
+  function openConfirm(opts) {
+    state.modalKind = null;
+    state.pendingConfirm = opts.onConfirm || null;
+    els.modalRoot.innerHTML = '<div class="modal-backdrop"><div class="modal modal-sm" role="alertdialog" aria-modal="true" aria-label="' + esc(opts.title) + '">' +
+      '<div class="modal-head"><div><div class="eyebrow">' + (opts.danger ? 'Delete' : 'Confirm') + '</div><h2 class="modal-title">' + esc(opts.title) + '</h2></div>' +
+      '<button class="icon-btn plain sm" data-action="modal-close" aria-label="닫기">' + icon('x') + '</button></div>' +
+      '<p class="modal-desc" style="margin-bottom:20px">' + esc(opts.message) + '</p>' +
+      '<div class="modal-foot"><button class="btn btn-soft" data-action="modal-close">' + esc(opts.cancelText || '취소') + '</button>' +
+      '<button class="btn ' + (opts.danger ? 'btn-danger' : 'btn-primary') + '" data-action="confirm-ok">' + esc(opts.confirmText || '확인') + '</button></div>' +
+    '</div></div>';
+    const ok = els.modalRoot.querySelector('[data-action="confirm-ok"]');
+    if (ok) ok.focus();
+  }
+
+  function openBackupModal() {
+    state.modalKind = null;
+    const meta = state.bible.meta;
+    const noteCount = state.notes.length;
+    const hymnCount = Object.keys(state.hymns).length;
+    const readCount = Object.keys(state.readings).length;
+    els.modalRoot.innerHTML = '<div class="modal-backdrop"><div class="modal" role="dialog" aria-modal="true" aria-label="백업 및 가져오기">' +
+      '<div class="modal-head"><div><div class="eyebrow">Backup &amp; Data</div><h2 class="modal-title">백업 · 가져오기</h2></div>' +
+      '<button class="icon-btn plain sm" data-action="modal-close" aria-label="닫기">' + icon('x') + '</button></div>' +
+
+      '<section class="modal-sec">' +
+        '<h3>' + icon('user') + ' 예배노트 주인</h3>' +
+        '<p>지금은 <b>' + esc(ownerDisplayName()) + '</b>으로 되어 있어요.</p>' +
+        '<div class="modal-actions"><button class="btn btn-ghost btn-sm" data-action="edit-owner">' + icon('edit') + ' 이름 바꾸기</button></div>' +
+      '</section>' +
+
+      '<section class="modal-sec">' +
+        '<h3>' + icon('download') + ' 내 노트 백업</h3>' +
+        '<p>설교노트 <b>' + noteCount + '개</b>, 찬송가 <b>' + hymnCount + '개</b>, 교독문 <b>' + readCount + '개</b>를 하나의 JSON 파일로 내보냅니다. 새 기기에서 가져오기로 복원할 수 있어요.</p>' +
+        '<div class="modal-actions">' +
+          '<button class="btn btn-primary btn-sm" data-action="export-json">' + icon('download') + ' JSON 내보내기</button>' +
+          '<button class="btn btn-ghost btn-sm" data-action="import-json-trigger">' + icon('upload') + ' JSON 가져오기</button>' +
+        '</div>' +
+      '</section>' +
+
+      '<section class="modal-sec">' +
+        '<h3>' + icon('book') + ' 성경 데이터</h3>' +
+        '<p>현재 <b>' + esc(meta.translation || '개역한글판 (1961)') + '</b> · ' + meta.books + '권 · ' + Number(meta.chapters).toLocaleString('ko-KR') + '장 · ' + Number(meta.verses).toLocaleString('ko-KR') + '절 ' +
+          (state.bibleSource === 'bundled' ? '<span class="tag">기본 내장</span>' : '<span class="tag gold">가져온 성경</span>') + '</p>' +
+        '<p class="fine">기본 성경은 개역한글판(1961, 대한성서공회 · 퍼블릭 도메인)입니다. 다른 성경 JSON 파일도 이 기기에 불러와 쓸 수 있습니다.</p>' +
+        '<div class="code-note"><code>{"books":[{"name":"창세기","abbr":"창","chapters":[["태초에…", …], …]}, …]}</code><br>또는 thiagobodruk/bible 형식의 배열 <code>[{"abbrev":"gn","name":"창세기","chapters":[[…]]}, …]</code></div>' +
+        '<div class="modal-actions">' +
+          '<button class="btn btn-ghost btn-sm" data-action="import-bible-trigger">' + icon('upload') + ' 성경 JSON 가져오기</button>' +
+          (state.bibleSource === 'custom' ? '<button class="btn btn-soft btn-sm" data-action="reset-bible">' + icon('reset') + ' 기본 성경으로 되돌리기</button>' : '') +
+        '</div>' +
+      '</section>' +
+
+      '<section class="modal-sec">' +
+        '<h3>' + icon('info') + ' 안내</h3>' +
+        '<p>모든 노트와 보관함은 이 브라우저(기기)에만 저장됩니다. 찬송가·교독문 사진은 이 기기의 IndexedDB에만 압축 저장되며 서버로 전송되지 않습니다(JSON 백업에는 포함되지 않아요). 다른 기기로 옮기거나 브라우저 데이터를 지우기 전에는 꼭 JSON으로 백업해 두세요.</p>' +
+      '</section>' +
+      '<input type="file" id="fileBackup" accept="application/json,.json" hidden>' +
+      '<input type="file" id="fileBible" accept="application/json,.json" hidden>' +
+    '</div></div>';
+    const form = els.modalRoot.querySelector('.modal');
+    if (form) form.focus && form.focus();
+  }
+
+  function exportAll() {
+    const payload = {
+      app: '성경말씀노트', version: 1, exportedAt: new Date().toISOString(),
+      notes: state.notes, hymns: state.hymns, readings: state.readings
+    };
+    try {
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = '성경말씀노트-백업-' + todayISO() + '.json';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
+      showToast('백업 파일을 내보냈습니다');
+    } catch (e) { showToast('내보내지 못했습니다'); }
+  }
+
+  async function handleBackupFile(file) {
+    try {
+      const text = await file.text();
+      let data;
+      try { data = JSON.parse(text); } catch (e) { throw new Error('JSON 파일을 읽을 수 없습니다.'); }
+      if (!data || !Array.isArray(data.notes)) throw new Error('성경말씀노트 백업 파일이 아닙니다.');
+      const impNotes = data.notes.filter(n => n && n.id).map(normalizeNote);
+      const impHymns = (data.hymns && typeof data.hymns === 'object' && !Array.isArray(data.hymns)) ? data.hymns : {};
+      const impReadings = (data.readings && typeof data.readings === 'object' && !Array.isArray(data.readings)) ? data.readings : {};
+      openConfirm({
+        title: '백업 파일을 가져올까요?',
+        message: '노트 ' + impNotes.length + '개 · 찬송가 ' + Object.keys(impHymns).length + '개 · 교독문 ' + Object.keys(impReadings).length + '개를 가져옵니다. 기존 데이터에 합쳐지며 같은 노트는 덮어씁니다.',
+        confirmText: '가져오기',
+        onConfirm: () => {
+          const map = new Map(state.notes.map(n => [n.id, n]));
+          impNotes.forEach(n => map.set(n.id, n));
+          state.notes = Array.from(map.values());
+          Object.keys(impHymns).forEach(k => {
+            const v = impHymns[k];
+            if (typeof v === 'string') state.hymns[k] = { number: k, title: '', lyrics: v, example: false, updatedAt: Date.now() };
+            else if (v && typeof v === 'object') state.hymns[k] = Object.assign({ number: k, title: '', lyrics: v.lyrics || (v.text || ''), example: !!v.example }, v, { number: k });
+          });
+          Object.keys(impReadings).forEach(k => {
+            const v = impReadings[k];
+            if (typeof v === 'string') state.readings[k] = { number: k, title: '', text: v, example: false, updatedAt: Date.now() };
+            else if (v && typeof v === 'object') state.readings[k] = Object.assign({ number: k, title: '', text: v.text || (v.lyrics || ''), example: !!v.example }, v, { number: k });
+          });
+          saveJSON(K.notes, state.notes); saveJSON(K.hymns, state.hymns); saveJSON(K.readings, state.readings);
+          state.libVersion++;
+          updateNav();
+          if (state.view === 'home') renderHome();
+          else if (state.view === 'library') renderLibrary();
+          else if (state.view === 'editor' && curNote()) {
+            const n = curNote();
+            fillEditorFields(n);
+            const refs = getNoteRefs(n);
+            state.ui.activeRef = refs[0] || null;
+            state.ui.manualRef = null;
+            state.ui.prevBodyKeys = new Set(scanRefs(n.body || '', { allowWhole: false }).map(r => r.key));
+            state.ui.prevScriptureKeys = new Set(scanRefs(n.scripture || '', { allowWhole: true, requireBoundary: false }).map(r => r.key));
+            renderDetectBar(); renderViewer(true);
+          }
+          showToast('백업을 가져왔습니다');
+        }
+      });
+    } catch (err) {
+      showToast(err && err.message ? err.message : '가져오지 못했습니다');
+    }
+  }
+
+  async function handleBibleFile(file) {
+    try {
+      const text = await file.text();
+      let raw;
+      try { raw = JSON.parse(text); } catch (e) { throw new Error('JSON 파일을 읽을 수 없습니다.'); }
+      const normalized = normalizeBible(raw);
+      let saved = true;
+      try { await idbSet('customBible', normalized); } catch (e) { saved = false; }
+      useBible(normalized, 'custom');
+      state.bibleVersion++;
+      refreshRefsAfterBibleChange();
+      closeModal();
+      showToast('성경 데이터를 불러왔습니다 · ' + normalized.meta.books + '권 ' + Number(normalized.meta.verses).toLocaleString('ko-KR') + '절' + (saved ? '' : ' (이 세션에서만 사용)'));
+    } catch (err) {
+      showToast(err && err.message ? err.message : '성경 데이터를 불러오지 못했습니다');
+    }
+  }
+
+  function refreshRefsAfterBibleChange() {
+    if (state.view === 'editor' && curNote()) {
+      const note = curNote();
+      const refs = getNoteRefs(note);
+      state.ui.activeRef = refs[0] || null;
+      state.ui.manualRef = null;
+      state.ui.lookupError = '';
+      state.ui.prevBodyKeys = new Set(scanRefs(note.body || '', { allowWhole: false }).map(r => r.key));
+      state.ui.prevScriptureKeys = new Set(scanRefs(note.scripture || '', { allowWhole: true, requireBoundary: false }).map(r => r.key));
+      renderDetectBar();
+      renderViewer(true);
+    } else if (state.view === 'home') {
+      renderHome();
+    }
+  }
+
+  function resetBibleAsk() {
+    openConfirm({
+      title: '기본 성경으로 되돌릴까요?',
+      message: '가져와 저장한 성경 데이터를 지우고, 내장된 개역한글판(1961)으로 되돌립니다. 노트 내용은 그대로 남습니다.',
+      confirmText: '되돌리기',
+      onConfirm: async () => {
+        try {
+          try { await idbDel('customBible'); } catch (e) {}
+          const res = await fetch('data/bible_krv.json', { cache: 'force-cache' });
+          if (!res.ok) throw new Error('성경 데이터를 불러오지 못했습니다');
+          useBible(normalizeBible(await res.json()), 'bundled');
+          state.bibleVersion++;
+          refreshRefsAfterBibleChange();
+          showToast('기본 성경(개역한글판 1961)으로 되돌렸습니다');
+        } catch (err) { showToast('되돌리지 못했습니다'); }
+      }
+    });
+  }
+
+  function openQuickModal() {
+    if (state.view !== 'editor') return;
+    state.modalKind = null;
+    els.modalRoot.innerHTML = '<div class="modal-backdrop"><div class="modal modal-sm" role="dialog" aria-modal="true" aria-label="말씀 빠른 이동">' +
+      '<div class="modal-head"><div><div class="eyebrow">Quick Jump</div><h2 class="modal-title">말씀 빠른 이동</h2></div>' +
+      '<button class="icon-btn plain sm" data-action="modal-close" aria-label="닫기">' + icon('x') + '</button></div>' +
+      '<div class="quick-field">' + icon('search') + '<input id="quickInput" type="text" autocomplete="off" spellcheck="false" placeholder="책 장:절 · 예: 요 3:16, 시 23:1-6, 대하 3:17"></div>' +
+      '<div class="quick-preview" id="quickPreview"><div class="quick-err" style="color:var(--faint)">구절을 입력하면 미리 보여 드립니다.</div></div>' +
+      '<div class="quick-hint"><kbd>Enter</kbd> 이동 · <kbd>Esc</kbd> 닫기</div>' +
+    '</div></div>';
+    const input = $('#quickInput');
+    if (input) input.focus();
+  }
+
+  function updateQuickPreview() {
+    const input = $('#quickInput');
+    const out = $('#quickPreview');
+    if (!input || !out) return;
+    const val = input.value.trim();
+    if (!val) {
+      out.innerHTML = '<div class="quick-err" style="color:var(--faint)">책 이름과 장:절을 입력해 주세요. 예: 요 3:16</div>';
+      return;
+    }
+    const ref = parseLookup(val);
+    if (!ref) {
+      out.innerHTML = '<div class="quick-err">구절을 찾을 수 없어요. 예: 요 3:16 · 시 23:1-6 · 대하 3:17</div>';
+      return;
+    }
+    const book = state.bible.books[ref.b];
+    const ch = book.chapters[ref.c - 1];
+    const parts = [];
+    if (ref.whole) ch.forEach((t, i) => parts.push('<span class="vnum">' + (i + 1) + '</span>' + esc(t)));
+    else for (let v = ref.v1; v <= ref.v2; v++) parts.push('<span class="vnum">' + v + '</span>' + esc(ch[v - 1]));
+    out.innerHTML = '<div class="quick-result"><div class="qref">' + esc(book.name) + ' <span style="color:var(--accent)">' + esc(refNumText(ref)) + '</span></div><p class="qtext">' + parts.join(' ') + '</p></div>';
+  }
+
+  function applyQuickJump() {
+    const input = $('#quickInput');
+    if (!input) return;
+    const ref = parseLookup(input.value);
+    if (!ref) { updateQuickPreview(); return; }
+    closeModal();
+    applyRef(ref);
+  }
+
+  /* ------------------------------------------------------------
+     Actions
+  ------------------------------------------------------------ */
+  function handleAction(action, el, e) {
+    switch (action) {
+      case 'toggle-theme': toggleTheme(); break;
+      case 'edit-owner': openOwnerModal('edit'); break;
+      case 'welcome-skip': skipWelcome(); break;
+      case 'nav-notes': goHome(); break;
+      case 'nav-library': openLibrary(el.dataset.kind); break;
+      case 'open-backup': openBackupModal(); break;
+      case 'new-note': newNote(); break;
+      case 'open-note': openNote(el.dataset.id); break;
+      case 'delete-note-ask': askDeleteNote(el.dataset.id); break;
+      case 'clear-search':
+        state.search = ''; els.homeSearch.value = ''; renderHome(); break;
+      case 'clear-filters':
+        state.search = ''; els.homeSearch.value = ''; state.prefs.homeFilter = '전체'; savePrefs(); renderHome(); break;
+      case 'filter':
+        state.prefs.homeFilter = el.dataset.service || '전체'; savePrefs(); renderHome(); break;
+      case 'back-home': goHome(); break;
+      case 'set-tab': setTab(el.dataset.tab); break;
+      case 'flip-panes': toggleFlip(); break;
+      case 'select-ref': selectRefByKey(el.dataset.key); break;
+      case 'example-ref': applyRef(parseLookup(el.dataset.ref || '')); break;
+      case 'font-dec': changeFont(-1); break;
+      case 'font-enc': changeFont(1); break;
+      case 'chapter-step': chapterStep(Number(el.dataset.dir) || 0); break;
+      case 'pick-verse': pickVerse(Number(el.dataset.b), Number(el.dataset.c), Number(el.dataset.v)); break;
+      case 'mobile-pane': state.ui.mobilePane = el.dataset.pane === 'viewer' ? 'viewer' : 'note'; updateMobilePane(); break;
+
+      case 'hymn-add-open':
+        state.ui.addingHymn = true; state.ui.addingReading = false;
+        renderViewer(true);
+        requestAnimationFrame(() => { const i = $('#newHymnInput'); if (i) i.focus(); });
+        break;
+      case 'hymn-add-cancel': state.ui.addingHymn = false; renderViewer(true); break;
+      case 'hymn-add-submit': addHymnFromInput(); break;
+      case 'hymn-chip': scrollToCard('hymn-card', el.dataset.number); break;
+      case 'hymn-edit': {
+        const num = el.dataset.number;
+        const h = state.hymns[num];
+        state.ui.editingHymn = num; state.ui.addingHymn = false;
+        state.ui.photoMenu = null;
+        state.ui.editDraft = { kind: 'hymn', number: num, numberInput: (h && h.number) || num, title: (h && h.title) || '', body: (h && h.lyrics) || '' };
+        renderViewer(true);
+        break;
+      }
+      case 'hymn-edit-cancel': state.ui.editingHymn = null; state.ui.editDraft = null; renderViewer(true); break;
+      case 'hymn-save': saveHymnFromForm(el.dataset.number); break;
+      case 'hymn-remove': removeHymn(el.dataset.number); break;
+
+      case 'reading-add-open':
+        state.ui.addingReading = true; state.ui.addingHymn = false;
+        renderViewer(true);
+        requestAnimationFrame(() => { const i = $('#newReadingInput'); if (i) i.focus(); });
+        break;
+      case 'reading-add-cancel': state.ui.addingReading = false; renderViewer(true); break;
+      case 'reading-add-submit': addReadingFromInput(); break;
+      case 'reading-chip': scrollToCard('reading-card', el.dataset.number); break;
+      case 'reading-edit': {
+        const num = el.dataset.number;
+        const r = state.readings[num];
+        state.ui.editingReading = num; state.ui.addingReading = false;
+        state.ui.photoMenu = null;
+        state.ui.editDraft = { kind: 'reading', number: num, numberInput: (r && r.number) || num, title: (r && r.title) || '', body: (r && r.text) || '' };
+        renderViewer(true);
+        break;
+      }
+      case 'reading-edit-cancel': state.ui.editingReading = null; state.ui.editDraft = null; renderViewer(true); break;
+      case 'reading-save': saveReadingFromForm(el.dataset.number); break;
+      case 'reading-remove': removeReading(el.dataset.number); break;
+
+      case 'photo-add-open':
+        state.ui.photoMenu = { kind: el.dataset.kind === 'reading' ? 'reading' : 'hymn', number: String(el.dataset.number || '') };
+        renderViewer(true);
+        break;
+      case 'photo-add-cancel': state.ui.photoMenu = null; renderViewer(true); break;
+      case 'photo-pick': pickPhotoSource(el); break;
+      case 'photo-open': openLightbox(el.dataset.kind, el.dataset.number, el.dataset.photo); break;
+      case 'photo-delete-ask':
+        closeLightbox();
+        askDeletePhoto(el.dataset.kind === 'reading' ? 'reading' : 'hymn', String(el.dataset.number || ''), el.dataset.photo);
+        break;
+      case 'lightbox-close': closeLightbox(); break;
+      case 'lightbox-step': stepLightbox(Number(el.dataset.dir) || 1); break;
+      case 'modal-photo-remove': {
+        const id = el.dataset.id;
+        const list = state.modalPhotos || [];
+        const found = list.find(p => p.id === id);
+        if (found && !found.temp) state.modalDeletedPhotoIds = (state.modalDeletedPhotoIds || []).concat(id);
+        state.modalPhotos = list.filter(p => p.id !== id);
+        renderLibPhotoList();
+        break;
+      }
+
+      case 'lib-switch':
+        state.libraryKind = el.dataset.kind === 'readings' ? 'readings' : 'hymns';
+        renderLibrary(); updateNav(); break;
+      case 'lib-new': openLibForm(state.libraryKind, null); break;
+      case 'lib-edit': openLibForm(el.dataset.kind === 'readings' ? 'readings' : 'hymns', el.dataset.number); break;
+      case 'lib-delete-ask': askDeleteLib(el.dataset.kind === 'readings' ? 'readings' : 'hymns', el.dataset.number); break;
+
+      case 'modal-close': closeModal(); break;
+      case 'confirm-ok': {
+        const fn = state.pendingConfirm;
+        state.pendingConfirm = null;
+        closeModal();
+        if (fn) fn();
+        break;
+      }
+      case 'export-json': exportAll(); break;
+      case 'import-json-trigger': { const f = $('#fileBackup'); if (f) f.click(); break; }
+      case 'import-bible-trigger': { const f = $('#fileBible'); if (f) f.click(); break; }
+      case 'reset-bible': resetBibleAsk(); break;
+      case 'quick-jump': openQuickModal(); break;
+      default: break;
+    }
+  }
+
+  function pickPhotoSource(el) {
+    const kind = el.dataset.kind === 'reading' ? 'reading' : 'hymn';
+    const inModal = !!(el.closest && el.closest('#libForm'));
+    let number = String(el.dataset.number || '');
+    if (inModal) {
+      const ni = $('#libNum');
+      const parsed = parseNumList(ni ? ni.value : '');
+      number = parsed[0] || '';
+      if (!number) { showToast('사진을 추가하려면 번호를 먼저 입력해 주세요'); if (ni) ni.focus(); return; }
+    }
+    if (!number) return;
+    state.ui.photoTarget = { kind: kind, number: number, inModal: inModal };
+    state.ui.photoMenu = null;
+    if (!inModal) renderViewer(true);
+    const input = el.dataset.mode === 'camera' ? els.photoCameraInput : els.photoGalleryInput;
+    if (input) { try { input.click(); } catch (e) {} }
+  }
+
+  function scrollToCard(selector, number) {
+    if (!els.viewerBody || !number) return;
+    let card = null;
+    try { card = els.viewerBody.querySelector('.' + selector + '[data-number="' + CSS.escape(number) + '"]'); } catch (e) { card = null; }
+    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  /* ------------------------------------------------------------
+     Events
+  ------------------------------------------------------------ */
+  let dividerDragging = false;
+
+  function onDividerDown(e) {
+    if (isNarrow()) return;
+    e.preventDefault();
+    dividerDragging = true;
+    els.divider.classList.add('dragging');
+    document.body.classList.add('resizing');
+  }
+  function onDividerMove(e) {
+    if (!dividerDragging) return;
+    const rect = els.split.getBoundingClientRect();
+    const cs = getComputedStyle(els.split);
+    const padL = parseFloat(cs.paddingLeft) || 0;
+    const padR = parseFloat(cs.paddingRight) || 0;
+    const inner = rect.width - padL - padR - 16;
+    if (inner <= 0) return;
+    const x = (e.touches && e.touches[0] ? e.touches[0].clientX : e.clientX);
+    const px = state.prefs.flipped ? (rect.right - padR - x - 8) : (x - rect.left - padL);
+    const ratio = clamp(px / inner, 0.3, 0.68);
+    state.prefs.noteRatio = Math.round(ratio * 1000) / 1000;
+    els.split.style.setProperty('--note-ratio', state.prefs.noteRatio);
+    els.divider.setAttribute('aria-valuenow', Math.round(state.prefs.noteRatio * 100));
+  }
+  function onDividerUp() {
+    if (!dividerDragging) return;
+    dividerDragging = false;
+    els.divider.classList.remove('dragging');
+    document.body.classList.remove('resizing');
+    savePrefs();
+  }
+  function onDividerKey(e) {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const dir = e.key === 'ArrowRight' ? 1 : -1;
+    const delta = (state.prefs.flipped ? -dir : dir) * 0.02;
+    const ratio = clamp((Number(state.prefs.noteRatio) || 0.46) + delta, 0.3, 0.68);
+    state.prefs.noteRatio = Math.round(ratio * 1000) / 1000;
+    savePrefs();
+    applySplitPrefs();
+  }
+
+  function bindEvents() {
+    // --- static inputs ---
+    els.homeSearch.addEventListener('input', () => {
+      state.search = els.homeSearch.value;
+      els.searchClear.hidden = !state.search;
+      renderHome();
+    });
+    els.noteTitle.addEventListener('input', () => {
+      const n = curNote(); if (!n) return;
+      n.title = els.noteTitle.value;
+      els.crumbTitle.textContent = n.title || '새 노트';
+      scheduleSave();
+    });
+    const onDate = () => {
+      const n = curNote(); if (!n) return;
+      n.date = els.noteDate.value || todayISO();
+      if (els.noteDateDisplay) els.noteDateDisplay.textContent = fmtDateShort(n.date);
+      scheduleSave();
+    };
+    els.noteDate.addEventListener('change', onDate);
+    els.noteDate.addEventListener('input', onDate);
+    els.noteService.addEventListener('change', () => { const n = curNote(); if (!n) return; n.service = els.noteService.value; scheduleSave(); });
+    els.notePreacher.addEventListener('input', () => { const n = curNote(); if (!n) return; n.preacher = els.notePreacher.value; scheduleSave(); });
+    els.noteScripture.addEventListener('input', onScriptureInput);
+    els.noteHymns.addEventListener('input', onHymnsInput);
+    els.noteReadings.addEventListener('input', onReadingsInput);
+    els.noteBody.addEventListener('input', onBodyInput);
+
+    // --- divider drag ---
+    els.divider.addEventListener('pointerdown', onDividerDown);
+    window.addEventListener('pointermove', onDividerMove);
+    window.addEventListener('pointerup', onDividerUp);
+    window.addEventListener('pointercancel', onDividerUp);
+    els.divider.addEventListener('keydown', onDividerKey);
+
+    // --- delegated click ---
+    document.addEventListener('click', e => {
+      const el = e.target.closest ? e.target.closest('[data-action]') : null;
+      if (!el) return;
+      // backdrop click closes modal
+      handleAction(el.dataset.action, el, e);
+    });
+    document.addEventListener('mousedown', e => {
+      if (e.target && e.target.classList && e.target.classList.contains('modal-backdrop')) closeModal();
+    });
+
+    // --- delegated input ---
+    document.addEventListener('input', e => {
+      const t = e.target;
+      if (!t || !t.id) return;
+      if (t.id === 'lookupInput') {
+        state.ui.lookupValue = t.value;
+        if (state.ui.lookupError) {
+          state.ui.lookupError = '';
+          const err = t.closest('.lookup-wrap') ? t.closest('.lookup-wrap').querySelector('.lookup-error') : null;
+          if (err) err.remove();
+        }
+      } else if (t.id === 'quickInput') {
+        updateQuickPreview();
+      } else if (t.id === 'ownerNameInput') {
+        updateOwnerPreview();
+      }
+      const draft = state.ui.editDraft;
+      if (draft) {
+        if (t.id === 'editHymnNumber' || t.id === 'editReadingNumber') draft.numberInput = t.value;
+        else if (t.id === 'editHymnTitle' || t.id === 'editReadingTitle') draft.title = t.value;
+        else if (t.id === 'editHymnLyrics' || t.id === 'editReadingText') draft.body = t.value;
+      }
+    });
+
+    // --- delegated change (file inputs) ---
+    document.addEventListener('change', e => {
+      const t = e.target;
+      if (!t || !t.id) return;
+      if (t.id === 'fileBackup' && t.files && t.files[0]) { const f = t.files[0]; t.value = ''; handleBackupFile(f); }
+      else if (t.id === 'fileBible' && t.files && t.files[0]) { const f = t.files[0]; t.value = ''; handleBibleFile(f); }
+      else if (t.id === 'photoCameraInput' || t.id === 'photoGalleryInput') {
+        const files = t.files ? Array.from(t.files) : [];
+        const target = state.ui.photoTarget;
+        t.value = '';
+        if (files.length && target) handlePhotoFiles(files, target);
+        else if (files.length && !target) showToast('사진을 추가할 곳을 먼저 선택해 주세요');
+      }
+    });
+
+    // --- keyboard ---
+    document.addEventListener('keydown', e => {
+      const t = e.target;
+      if (e.key === 'Escape') {
+        if (els.modalRoot.innerHTML.trim()) { e.preventDefault(); closeModal(); return; }
+        if (state.lightbox) { e.preventDefault(); closeLightbox(); return; }
+        if (state.view === 'editor' && (state.ui.editingHymn || state.ui.editingReading)) {
+          state.ui.editingHymn = null; state.ui.editingReading = null; state.ui.editDraft = null; renderViewer(true); return;
+        }
+        if (state.ui.photoMenu) { state.ui.photoMenu = null; if (state.view === 'editor') renderViewer(true); return; }
+        return;
+      }
+      if (state.lightbox && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault(); stepLightbox(e.key === 'ArrowRight' ? 1 : -1); return;
+      }
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+        if (state.view === 'editor' && !els.modalRoot.innerHTML.trim() && !state.lightbox) { e.preventDefault(); openQuickModal(); }
+        return;
+      }
+      if (e.key === 'Enter' && t && t.id === 'lookupInput') { e.preventDefault(); applyLookup(); return; }
+      if (e.key === 'Enter' && t && t.id === 'quickInput') { e.preventDefault(); applyQuickJump(); return; }
+      if (e.key === 'Enter' && t && t.id === 'newHymnInput') { e.preventDefault(); addHymnFromInput(); return; }
+      if (e.key === 'Enter' && t && t.id === 'newReadingInput') { e.preventDefault(); addReadingFromInput(); return; }
+      if ((e.key === 'Enter' || e.key === ' ') && t && t.matches && t.matches('.note-card[data-action="open-note"]')) {
+        e.preventDefault(); openNote(t.dataset.id); return;
+      }
+      if ((e.key === 'Enter' || e.key === ' ') && t && t.matches && t.matches('.lib-card.add-card')) {
+        e.preventDefault(); handleAction('lib-new', t, e); return;
+      }
+    });
+
+    // --- persist pending edits on leave ---
+    window.addEventListener('pagehide', () => { if (state.view === 'editor') flushSave(); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && state.view === 'editor') flushSave(); });
+  }
+
+  /* ------------------------------------------------------------
+     Service worker
+  ------------------------------------------------------------ */
+  function registerSW() {
+    if (!('serviceWorker' in navigator)) return;
+    const okProto = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+    if (!okProto) return;
+    const reg = () => { navigator.serviceWorker.register('./sw.js').catch(() => { /* offline caching unavailable */ }); };
+    if (document.readyState === 'complete') reg();
+    else window.addEventListener('load', reg);
+  }
+
+  /* ------------------------------------------------------------
+     Init
+  ------------------------------------------------------------ */
+  async function init() {
+    cacheEls();
+    if (!SERVICES.includes(state.prefs.homeFilter)) state.prefs.homeFilter = '전체';
+    applyTheme();
+    els.noteGrid.innerHTML = '<div class="empty-state"><p>말씀을 준비하고 있어요…</p></div>';
+
+    try {
+      await loadBibleFromSource();
+    } catch (err) {
+      els.viewHome.hidden = false;
+      els.noteGrid.innerHTML = '<div class="empty-state"><div class="empty-art">' + icon('book') + '</div><h3>성경 데이터를 불러오지 못했어요</h3><p>인터넷 연결과 배포 상태를 확인한 뒤 새로고침해 주세요. (' + esc(err && err.message ? err.message : '알 수 없는 오류') + ')</p></div>';
+      return;
+    }
+
+    seedIfNeeded();
+    state.notes = state.notes.map(normalizeNote);
+    await loadPhotosFromIdb();
+    applyVerseSize();
+    applySplitPrefs();
+    updateMobilePane();
+    setSaveState('idle');
+    bindEvents();
+    setView('home');
+    updateOwnerUI();
+    registerSW();
+
+    if (!state.prefs.ownerPrompted) {
+      setTimeout(() => {
+        if (state.view === 'home' && !els.modalRoot.innerHTML.trim()) openOwnerModal('welcome');
+      }, 420);
+    }
+
+    try {
+      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+        if (state.prefs.theme !== 'light' && state.prefs.theme !== 'dark') applyTheme();
+      });
+    } catch (e) { /* older browsers */ }
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();

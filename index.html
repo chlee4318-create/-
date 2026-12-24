@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="ko" data-theme="light" data-wide>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="성경말씀노트 — 설교 노트를 쓰면 성경 구절이 곁에 나타나는 나만의 예배 노트">
+  <meta name="theme-color" content="#FAF9F6">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="성경말씀노트">
+  <title>성경말씀노트</title>
+
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=Noto+Serif+KR:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="css/styles.css">
+
+  <script>
+    (function () {
+      try {
+        var p = JSON.parse(localStorage.getItem('bmn.prefs.v1') || '{}');
+        var t = p && p.theme;
+        if (t !== 'light' && t !== 'dark') {
+          t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+        }
+        document.documentElement.setAttribute('data-theme', t);
+      } catch (e) {
+        document.documentElement.setAttribute('data-theme', 'light');
+      }
+    })();
+  </script>
+</head>
+<body>
+  <div class="app" id="app" data-view="home">
+
+    <!-- ================= Sidebar ================= -->
+    <aside class="sidebar" aria-label="주 메뉴">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40"><rect width="40" height="40" rx="11" fill="var(--brand-bg)"/><path d="M20 12.6c-2.6-1.6-5.6-2.2-9.2-2.2v15.4c3.6 0 6.6.6 9.2 2.2 2.6-1.6 5.6-2.2 9.2-2.2V10.4c-3.6 0-6.6.6-9.2 2.2Z" fill="none" stroke="var(--brand-fg)" stroke-width="2" stroke-linejoin="round"/><path d="M20 12.6v15.4" stroke="var(--brand-fg)" stroke-width="2"/><path d="M14.6 15.6c1.4.1 2.7.4 3.8.9M14.6 19.6c1.4.1 2.7.4 3.8.9" stroke="var(--brand-accent)" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </div>
+        <div>
+          <div class="brand-name">성경말씀노트</div>
+          <div class="brand-sub">SERMON JOURNAL</div>
+        </div>
+      </div>
+
+      <button class="owner-chip" id="ownerChip" data-action="edit-owner" title="예배노트 주인 이름 바꾸기" aria-label="예배노트 주인 이름 바꾸기">
+        <span class="owner-avatar" id="ownerAvatar" aria-hidden="true">·</span>
+        <span class="owner-text">
+          <span class="owner-name" id="ownerChipName">나의 예배노트</span>
+          <span class="owner-sub" id="ownerChipSub">이름을 설정해 보세요</span>
+        </span>
+        <svg class="ic owner-edit-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></svg>
+      </button>
+
+      <nav class="side-nav">
+        <div class="side-section-label">나의 노트</div>
+        <button class="nav-item active" data-action="nav-notes" data-nav="notes">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5C10.2 5.1 7.9 4.5 5 4.5v13c2.9 0 5.2.6 7 2 1.8-1.4 4.1-2 7-2v-13c-2.9 0-5.2.6-7 2Z"/><path d="M12 6.5v13"/></svg>
+          <span class="nav-label">설교노트</span>
+          <span class="nav-count" id="navCountNotes">0</span>
+        </button>
+        <button class="nav-item" data-action="nav-library" data-kind="hymns" data-nav="hymns">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>
+          <span class="nav-label">찬송가 보관함</span>
+          <span class="nav-count" id="navCountHymns">0</span>
+        </button>
+        <button class="nav-item" data-action="nav-library" data-kind="readings" data-nav="readings">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 5.2a3.2 3.2 0 0 1 0 5.6"/><path d="M17.5 14.3c2.1.7 3.5 2.9 3.5 5.7"/></svg>
+          <span class="nav-label">교독문 보관함</span>
+          <span class="nav-count" id="navCountReadings">0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="sidebar-verse">
+          <p>“주의 말씀은 내 발에 등이요<br>내 길에 빛이니이다”</p>
+          <span>시편 119:105 · 개역한글판</span>
+        </div>
+        <button class="nav-item" data-action="open-backup" data-nav="backup">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 19.5h16"/></svg>
+          <span class="nav-label">백업 · 가져오기</span>
+        </button>
+        <div class="sidebar-storage">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+          이 기기에 자동 저장됩니다
+        </div>
+      </div>
+    </aside>
+
+    <!-- ================= Content ================= -->
+    <div class="content">
+
+      <!-- Home -->
+      <section class="view view-home" id="viewHome">
+        <div class="view-inner">
+          <header class="home-header">
+            <div class="home-heading">
+              <button class="eyebrow owner-eyebrow" id="ownerEyebrow" data-action="edit-owner" title="예배노트 주인 이름 바꾸기" aria-label="예배노트 주인 이름 바꾸기">
+                <span id="ownerEyebrowText">나의 예배노트</span>
+                <svg class="ic owner-edit-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></svg>
+              </button>
+              <h1>설교노트</h1>
+              <p>말씀을 기록하고, 본문을 곁에 두세요.</p>
+            </div>
+            <div class="home-actions">
+              <button class="icon-btn" data-action="toggle-theme" data-theme-toggle aria-label="테마 전환" title="테마 전환"></button>
+              <button class="btn btn-ghost" data-action="open-backup" id="btnBackupHome">
+                <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 19.5h16"/></svg>
+                <span>백업·가져오기</span>
+              </button>
+              <button class="btn btn-primary" data-action="new-note">
+                <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+                새 설교노트
+              </button>
+            </div>
+          </header>
+
+          <div class="home-toolbar">
+            <div class="search-box">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4.5 4.5"/></svg>
+              <input id="homeSearch" type="search" placeholder="제목, 설교자, 본문으로 검색" autocomplete="off" aria-label="노트 검색">
+              <button class="search-clear" id="searchClear" data-action="clear-search" aria-label="검색어 지우기" hidden>
+                <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+              </button>
+            </div>
+            <div class="filter-pills" id="filterPills" role="tablist" aria-label="예배 구분 필터"></div>
+          </div>
+
+          <div class="note-grid" id="noteGrid"></div>
+          <div id="homeEmpty" hidden></div>
+        </div>
+      </section>
+
+      <!-- Library -->
+      <section class="view view-library" id="viewLibrary" hidden>
+        <div class="view-inner">
+          <header class="home-header">
+            <div class="home-heading">
+              <span class="eyebrow">Library</span>
+              <h1 id="libTitle">찬송가 보관함</h1>
+              <p id="libSub">나만의 찬송가 가사를 모아 두는 공간입니다.</p>
+            </div>
+            <div class="home-actions">
+              <button class="icon-btn" data-action="toggle-theme" data-theme-toggle aria-label="테마 전환" title="테마 전환"></button>
+              <button class="btn btn-ghost" data-action="open-backup">
+                <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 19.5h16"/></svg>
+                <span>백업·가져오기</span>
+              </button>
+              <button class="btn btn-primary" data-action="lib-new" id="libNewBtn">
+                <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+                <span>새 찬송가</span>
+              </button>
+            </div>
+          </header>
+
+          <div class="home-toolbar">
+            <div class="lib-tabs" role="tablist" aria-label="보관함 종류">
+              <button class="lib-tab active" data-action="lib-switch" data-kind="hymns">찬송가</button>
+              <button class="lib-tab" data-action="lib-switch" data-kind="readings">교독문</button>
+            </div>
+          </div>
+
+          <div class="lib-grid" id="libGrid"></div>
+        </div>
+      </section>
+
+      <!-- Editor -->
+      <section class="view view-editor" id="viewEditor" data-mobile="note" hidden>
+        <header class="editor-topbar">
+          <button class="btn-back" data-action="back-home" aria-label="설교노트 목록으로">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m11 18-6-6 6-6"/></svg>
+            <span>설교노트</span>
+          </button>
+          <div class="editor-crumb">
+            <span class="dot"></span>
+            <span class="crumb-title" id="crumbTitle"></span>
+          </div>
+          <div class="editor-actions">
+            <span class="save-state" id="saveState" aria-live="polite"></span>
+            <button class="icon-btn sm" data-action="quick-jump" aria-label="말씀 빠른 이동" title="말씀 빠른 이동 (⌘K)">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2.8 4.8 13.4h6L10 21.2l8.2-10.6h-6L13 2.8Z"/></svg>
+            </button>
+            <button class="icon-btn sm" data-action="toggle-theme" data-theme-toggle aria-label="테마 전환" title="테마 전환"></button>
+          </div>
+        </header>
+
+        <div class="split" id="split">
+          <section class="pane pane-note" id="paneNote" aria-label="설교노트 작성">
+            <div class="note-scroll" id="noteScroll">
+              <input class="title-input" id="noteTitle" type="text" placeholder="설교 제목" autocomplete="off" aria-label="설교 제목">
+              <div class="meta-grid">
+                <label class="field">
+                  <span class="field-label">날짜</span>
+                  <span class="date-field">
+                    <span class="date-display" id="noteDateDisplay">날짜 선택</span>
+                    <input class="date-native" id="noteDate" type="date" aria-label="날짜">
+                  </span>
+                </label>
+                <label class="field">
+                  <span class="field-label">예배 구분</span>
+                  <select class="field-control" id="noteService">
+                    <option value="주일낮">주일낮</option>
+                    <option value="주일오후">주일오후</option>
+                    <option value="수요">수요</option>
+                    <option value="새벽">새벽</option>
+                    <option value="기타">기타</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span class="field-label">설교자</span>
+                  <input class="field-control" id="notePreacher" type="text" placeholder="예: 김은혜 목사">
+                </label>
+                <label class="field">
+                  <span class="field-label">본문 말씀</span>
+                  <input class="field-control" id="noteScripture" type="text" placeholder="예: 대하 3:17">
+                </label>
+                <label class="field">
+                  <span class="field-label">찬송가</span>
+                  <input class="field-control" id="noteHymns" type="text" placeholder="예: 310, 288">
+                </label>
+                <label class="field">
+                  <span class="field-label">교독문</span>
+                  <input class="field-control" id="noteReadings" type="text" placeholder="예: 15">
+                </label>
+              </div>
+
+              <div class="detect-bar">
+                <div class="detect-label"><span class="pulse-dot"></span>감지된 말씀</div>
+                <div class="detect-pills" id="detectPills" aria-live="polite"></div>
+              </div>
+
+              <textarea class="note-body" id="noteBody" placeholder="오늘의 설교를 자유롭게 적어 보세요.&#10;성경 구절을 적으면(예: 요3:16, 대하 3:17, 시 23:1-6) 곁의 말씀 창에 바로 나타납니다." spellcheck="false" aria-label="설교 노트 본문"></textarea>
+            </div>
+            <footer class="note-foot">
+              <span id="wordCount">0자</span>
+              <span class="hint"><kbd>⌘</kbd><kbd>K</kbd> 말씀 빠른 이동 · 자동 저장</span>
+            </footer>
+          </section>
+
+          <div class="divider" id="divider" role="separator" aria-orientation="vertical" aria-label="노트와 말씀 창 너비 조절" aria-valuemin="30" aria-valuemax="68" aria-valuenow="46" tabindex="0"></div>
+
+          <section class="pane pane-viewer" id="paneViewer" aria-label="말씀과 예배 자료">
+            <header class="viewer-head">
+              <div class="tabs" role="tablist" aria-label="말씀 자료 보기">
+                <button class="tab" role="tab" data-action="set-tab" data-tab="bible" id="tabBible">
+                  <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5C10.2 5.1 7.9 4.5 5 4.5v13c2.9 0 5.2.6 7 2 1.8-1.4 4.1-2 7-2v-13c-2.9 0-5.2.6-7 2Z"/><path d="M12 6.5v13"/></svg>
+                  성경
+                </button>
+                <button class="tab" role="tab" data-action="set-tab" data-tab="hymn" id="tabHymn">
+                  <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>
+                  찬송가 <span class="tab-badge" id="hymnBadge" hidden></span>
+                </button>
+                <button class="tab" role="tab" data-action="set-tab" data-tab="reading" id="tabReading">
+                  <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 5.2a3.2 3.2 0 0 1 0 5.6"/><path d="M17.5 14.3c2.1.7 3.5 2.9 3.5 5.7"/></svg>
+                  교독문 <span class="tab-badge" id="readingBadge" hidden></span>
+                </button>
+              </div>
+              <button class="icon-btn flip-btn" id="btnFlip" data-action="flip-panes" aria-label="말씀 창 좌우 바꾸기" title="말씀 창 좌우 바꾸기" aria-pressed="false">
+                <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m8 3-4 4 4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></svg>
+              </button>
+            </header>
+            <div class="viewer-body" id="viewerBody"></div>
+          </section>
+        </div>
+
+        <div class="mobile-switch" role="tablist" aria-label="화면 전환">
+          <button data-action="mobile-pane" data-pane="note" id="mobNote">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></svg>
+            노트
+          </button>
+          <button data-action="mobile-pane" data-pane="viewer" id="mobViewer">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5C10.2 5.1 7.9 4.5 5 4.5v13c2.9 0 5.2.6 7 2 1.8-1.4 4.1-2 7-2v-13c-2.9 0-5.2.6-7 2Z"/><path d="M12 6.5v13"/></svg>
+            말씀·예배
+          </button>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div id="modalRoot"></div>
+  <div id="lightboxRoot"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <input type="file" id="photoCameraInput" accept="image/*" capture="environment" hidden>
+  <input type="file" id="photoGalleryInput" accept="image/*" multiple hidden>
+
+  <noscript>
+    <div style="padding:32px;text-align:center">성경말씀노트를 사용하려면 JavaScript를 켜 주세요.</div>
+  </noscript>
+  <script src="js/app.js" defer></script>
+</body>
+</html>
