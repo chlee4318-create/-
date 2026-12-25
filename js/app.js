@@ -110,7 +110,8 @@
     camera: '<path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.6l1.2-2h5.4l1.2 2h1.6A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5v-8Z"/><circle cx="12" cy="12.5" r="3.4"/>',
     image: '<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="8.8" cy="9.8" r="1.6"/><path d="m4 17 4.7-4.4a1.5 1.5 0 0 1 2 0l3.2 3 1.7-1.5a1.5 1.5 0 0 1 2 0L20 16.5"/>',
     chevronLeft: '<path d="m15 6-6 6 6 6"/>',
-    chevronRight: '<path d="m9 6 6 6-6 6"/>'
+    chevronRight: '<path d="m9 6 6 6-6 6"/>',
+    rotate: '<path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3.5V10h-6.5"/>'
   };
 
   function icon(name, cls) {
@@ -248,7 +249,7 @@
   /* ------------------------------------------------------------
      State
   ------------------------------------------------------------ */
-  const DEFAULT_PREFS = { theme: 'system', noteRatio: 0.46, flipped: false, verseSize: 2, homeFilter: '전체', lastNoteId: null, ownerName: '', ownerPrompted: false };
+  const DEFAULT_PREFS = { theme: 'system', noteRatio: 0.46, flipped: false, verseSize: 2, homeFilter: '전체', lastNoteId: null, ownerName: '', ownerPrompted: false, photoScan: true };
 
   const state = {
     notes: loadJSON(K.notes, null),
@@ -279,6 +280,7 @@
       tab: 'bible',
       activeRef: null,
       manualRef: null,
+      lookupRefs: null,
       prevBodyKeys: new Set(),
       prevScriptureKeys: new Set(),
       editingHymn: null,
@@ -288,6 +290,7 @@
       addingReading: false,
       photoMenu: null,
       photoTarget: null,
+      photoView: {},
       pulledHymns: [],
       pulledReadings: [],
       lookupError: '',
@@ -367,34 +370,169 @@
       all.forEach(p => { if (p && p.id && p.dataUrl) addPhotoToState(p); });
     } catch (e) { /* IndexedDB unavailable — photos simply start empty */ }
   }
-  function compressImageFile(file, maxSide, quality) {
-    maxSide = maxSide || 1600;
-    quality = quality || 0.82;
+  function loadImageFile(file) {
     return new Promise((resolve, reject) => {
       let url;
       try { url = URL.createObjectURL(file); } catch (e) { reject(e); return; }
       const img = new Image();
-      img.onload = () => {
-        try {
-          const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
-          if (!w || !h) throw new Error('이미지 크기를 읽을 수 없습니다');
-          const scale = Math.min(1, maxSide / Math.max(w, h));
-          const cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
-          const canvas = document.createElement('canvas');
-          canvas.width = cw; canvas.height = ch;
-          const ctx = canvas.getContext('2d');
-          ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, cw, ch);
-          ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-          ctx.drawImage(img, 0, 0, cw, ch);
-          let dataUrl = canvas.toDataURL('image/jpeg', quality);
-          if (dataUrl.length > 1400000) dataUrl = canvas.toDataURL('image/jpeg', 0.7);
-          if (!dataUrl || dataUrl.indexOf('data:image') !== 0) throw new Error('사진을 변환하지 못했습니다');
-          resolve({ dataUrl: dataUrl, width: cw, height: ch, bytes: Math.round(dataUrl.length * 0.75) });
-        } catch (e) { reject(e); } finally { try { URL.revokeObjectURL(url); } catch (e2) {} }
-      };
+      img.onload = () => { try { URL.revokeObjectURL(url); } catch (e2) {} resolve(img); };
       img.onerror = () => { try { URL.revokeObjectURL(url); } catch (e2) {} reject(new Error('이미지를 읽을 수 없습니다')); };
       img.src = url;
     });
+  }
+  function loadImageFromDataUrl(url) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('이미지를 읽을 수 없습니다'));
+      img.src = url;
+    });
+  }
+  function drawPhotoCanvas(img, maxSide, rotation) {
+    const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    if (!iw || !ih) throw new Error('이미지 크기를 읽을 수 없습니다');
+    const rot = (((rotation || 0) % 360) + 360) % 360;
+    const baseW = (rot === 90 || rot === 270) ? ih : iw;
+    const baseH = (rot === 90 || rot === 270) ? iw : ih;
+    const scale = Math.min(1, maxSide / Math.max(baseW, baseH));
+    const cw = Math.max(1, Math.round(baseW * scale)), ch = Math.max(1, Math.round(baseH * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = cw; canvas.height = ch;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, cw, ch);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    if (!rot) {
+      ctx.drawImage(img, 0, 0, cw, ch);
+    } else {
+      const sw = iw * scale, sh = ih * scale;
+      ctx.save();
+      ctx.translate(cw / 2, ch / 2);
+      ctx.rotate(rot * Math.PI / 180);
+      ctx.drawImage(img, -sw / 2, -sh / 2, sw, sh);
+      ctx.restore();
+    }
+    return canvas;
+  }
+  /* 스캔 보정 — 그레이스케일 + 국소 배경 정규화(블록 85% 분위) + 부드러운 S-커브 */
+  function scanPhotoCanvas(source) {
+    const cw = source.width, ch = source.height;
+    const canvas = document.createElement('canvas');
+    canvas.width = cw; canvas.height = ch;
+    const ctx = canvas.getContext('2d');
+    let img;
+    try {
+      ctx.drawImage(source, 0, 0);
+      img = ctx.getImageData(0, 0, cw, ch);
+    } catch (e) { return source; }
+    const d = img.data, total = cw * ch;
+    const lum = new Uint8ClampedArray(total);
+    for (let p = 0, i = 0; p < total; p++, i += 4) lum[p] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
+    const B = Math.max(8, Math.round(Math.max(cw, ch) / 64));
+    const gw = Math.max(1, Math.ceil(cw / B)), gh = Math.max(1, Math.ceil(ch / B));
+    const bg = new Float32Array(gw * gh);
+    const hist = new Uint32Array(256);
+    for (let gy = 0; gy < gh; gy++) {
+      for (let gx = 0; gx < gw; gx++) {
+        hist.fill(0);
+        const x0 = gx * B, x1 = Math.min(cw, x0 + B), y0 = gy * B, y1 = Math.min(ch, y0 + B);
+        let n = 0;
+        for (let y = y0; y < y1; y++) {
+          const row = y * cw;
+          for (let x = x0; x < x1; x++) { hist[lum[row + x]]++; n++; }
+        }
+        let acc = 0, pct = 255;
+        const target = n * 0.85;
+        for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= target) { pct = v; break; } }
+        bg[gy * gw + gx] = Math.max(pct, 48);
+      }
+    }
+    const bg2 = new Float32Array(gw * gh);
+    for (let gy = 0; gy < gh; gy++) {
+      for (let gx = 0; gx < gw; gx++) {
+        let s = 0, n = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const yy = gy + dy; if (yy < 0 || yy >= gh) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const xx = gx + dx; if (xx < 0 || xx >= gw) continue;
+            s += bg[yy * gw + xx]; n++;
+          }
+        }
+        bg2[gy * gw + gx] = s / n;
+      }
+    }
+    const LO = 0.42, RANGE = 0.90 - 0.42;
+    for (let y = 0; y < ch; y++) {
+      const fy = (y + 0.5) / B - 0.5;
+      const y0 = Math.floor(fy), ty = fy - y0;
+      const ya = clamp(y0, 0, gh - 1), yb = clamp(y0 + 1, 0, gh - 1);
+      const rowa = ya * gw, rowb = yb * gw, row = y * cw;
+      for (let x = 0; x < cw; x++) {
+        const fx = (x + 0.5) / B - 0.5;
+        const x0 = Math.floor(fx), tx = fx - x0;
+        const xa = clamp(x0, 0, gw - 1), xb = clamp(x0 + 1, 0, gw - 1);
+        const b = ((bg2[rowa + xa] * (1 - tx) + bg2[rowa + xb] * tx) * (1 - ty)) +
+                  ((bg2[rowb + xa] * (1 - tx) + bg2[rowb + xb] * tx) * ty);
+        const p = row + x;
+        let t = (lum[p] / (b || 128) - LO) / RANGE;
+        if (t < 0) t = 0; else if (t > 1) t = 1;
+        t = t * t * (3 - 2 * t);
+        const v = (14 + t * 241) | 0;
+        const o = p * 4;
+        d[o] = v; d[o + 1] = v; d[o + 2] = v; d[o + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return canvas;
+  }
+  function canvasJpegDataUrl(canvas, quality, maxLen) {
+    let q = quality;
+    let url = canvas.toDataURL('image/jpeg', q);
+    while (url.length > maxLen && q > 0.45) { q -= 0.1; url = canvas.toDataURL('image/jpeg', q); }
+    return url;
+  }
+  /* 사진 파일 → 스캔 보정본(dataUrl) + 원본(origDataUrl)을 함께 만든다. 원본 모드면 원본만 저장. */
+  function processPhotoFile(file, useScan, rotation) {
+    return loadImageFile(file).then(img => {
+      const src = drawPhotoCanvas(img, 1600, rotation || 0);
+      const scanOn = useScan !== false;
+      let dataUrl, origDataUrl = '', origW = 0, origH = 0;
+      if (scanOn) {
+        dataUrl = canvasJpegDataUrl(scanPhotoCanvas(src), 0.82, 900000);
+        const orig = drawPhotoCanvas(img, 1280, rotation || 0);
+        origDataUrl = canvasJpegDataUrl(orig, 0.75, 700000);
+        origW = orig.width; origH = orig.height;
+      } else {
+        dataUrl = canvasJpegDataUrl(src, 0.82, 1400000);
+      }
+      if (!dataUrl || dataUrl.indexOf('data:image') !== 0) throw new Error('사진을 변환하지 못했습니다');
+      const bytes = Math.round(dataUrl.length * 0.75) + (origDataUrl ? Math.round(origDataUrl.length * 0.75) : 0);
+      return { dataUrl: dataUrl, origDataUrl: origDataUrl, width: src.width, height: src.height, origWidth: origW, origHeight: origH, bytes: bytes };
+    });
+  }
+  /* 사진 보기 모드 — 스캔 보정(기본) / 원본 */
+  function photoViewKey(kind, number) { return (kind === 'reading' ? 'reading' : 'hymn') + ':' + String(number); }
+  function photoViewMode(kind, number, photos) {
+    const v = state.ui.photoView ? state.ui.photoView[photoViewKey(kind, number)] : null;
+    if (v === 'scan' || v === 'orig') return v;
+    return (photos || []).some(p => p.origDataUrl) ? 'scan' : 'orig';
+  }
+  function photoSrc(p, view) {
+    if (!p) return '';
+    return view === 'orig' ? (p.origDataUrl || p.dataUrl) : p.dataUrl;
+  }
+  function photoCSSScan(p, view) { return view === 'scan' && p && !p.origDataUrl; }
+  function photoViewToggleHTML(kind, number, photos, extraCls) {
+    if (!photos || !photos.length) return '';
+    const view = photoViewMode(kind, number, photos);
+    const btn = (v, label, title) => '<button type="button" class="' + (view === v ? 'active' : '') + '" data-action="photo-view" data-view="' + v + '" data-kind="' + kind + '" data-number="' + esc(number) + '" aria-pressed="' + (view === v) + '" title="' + title + '">' + label + '</button>';
+    return '<div class="photo-view-toggle' + (extraCls ? ' ' + extraCls : '') + '" role="group" aria-label="사진 보정 보기">' +
+      btn('scan', '스캔 보정', '스캔 문서처럼 자동 보정한 모습') +
+      btn('orig', '원본', '찍은 원본 그대로 보기') +
+    '</div>';
+  }
+  function photoScanOptionHTML() {
+    const on = state.prefs.photoScan !== false;
+    return '<label class="scan-opt" title="사진을 스캔 문서처럼 자동 보정합니다"><input type="checkbox" data-scan-opt' + (on ? ' checked' : '') + '><span>스캔 보정</span></label>';
   }
   function deletePhotosOf(kind, number) {
     const k = kind === 'reading' ? 'reading' : 'hymn';
@@ -421,10 +559,11 @@
   function renderPhotoGrid(kind, number, photos) {
     if (!photos || !photos.length) return '';
     const label = kind === 'hymn' ? '찬송가' : '교독문';
+    const view = photoViewMode(kind, number, photos);
     return '<div class="photo-grid' + (photos.length === 1 ? ' single' : '') + '">' + photos.map((p, i) =>
       '<figure class="photo-thumb">' +
         '<button type="button" class="photo-open" data-action="photo-open" data-kind="' + kind + '" data-number="' + esc(number) + '" data-photo="' + esc(p.id) + '" aria-label="' + label + ' ' + esc(number) + ' 사진 ' + (i + 1) + ' 크게 보기">' +
-          '<img src="' + p.dataUrl + '" alt="' + label + ' ' + esc(number) + ' 사진 ' + (i + 1) + '" draggable="false">' +
+          '<img src="' + photoSrc(p, view) + '"' + (photoCSSScan(p, view) ? ' class="photo-css-scan"' : '') + ' alt="' + label + ' ' + esc(number) + ' 사진 ' + (i + 1) + '" draggable="false">' +
         '</button>' +
         '<button type="button" class="photo-del" data-action="photo-delete-ask" data-kind="' + kind + '" data-number="' + esc(number) + '" data-photo="' + esc(p.id) + '" title="사진 삭제" aria-label="사진 삭제">' + icon('x') + '</button>' +
       '</figure>'
@@ -436,17 +575,20 @@
       '<button type="button" class="btn btn-primary btn-sm" data-action="photo-pick" data-mode="camera" data-kind="' + kind + '" data-number="' + esc(number) + '">' + icon('camera') + ' 카메라로 찍기</button>' +
       '<button type="button" class="btn btn-ghost btn-sm" data-action="photo-pick" data-mode="gallery" data-kind="' + kind + '" data-number="' + esc(number) + '">' + icon('image') + ' 앨범에서 고르기</button>' +
       '<button type="button" class="icon-btn plain sm" data-action="photo-add-cancel" aria-label="닫기" title="닫기">' + icon('x') + '</button>' +
+      '<p class="fine photo-scan-hint">' + photoScanOptionHTML() + '<span>스캔 문서처럼 자동 보정합니다 · 사진을 열면 원본 비교·회전이 돼요</span></p>' +
     '</div>';
   }
-  function photoFootHTML(kind, number) {
+  function photoFootHTML(kind, number, photos) {
     const menuOpen = state.ui.photoMenu && state.ui.photoMenu.kind === kind && String(state.ui.photoMenu.number) === String(number);
-    if (menuOpen) return photoChoiceRowHTML(kind, number);
-    return '<button type="button" class="btn btn-soft btn-sm" data-action="photo-add-open" data-kind="' + kind + '" data-number="' + esc(number) + '">' + icon('camera') + ' 사진 찍기 / 올리기</button>';
+    const toggle = photoViewToggleHTML(kind, number, photos);
+    if (menuOpen) return (toggle || '') + photoChoiceRowHTML(kind, number);
+    return (toggle || '') + '<button type="button" class="btn btn-soft btn-sm" data-action="photo-add-open" data-kind="' + kind + '" data-number="' + esc(number) + '">' + icon('camera') + ' 사진 찍기 / 올리기</button>';
   }
   function photoEditControlsHTML(kind, number) {
     return '<div class="photo-add-controls">' +
       '<button type="button" class="btn btn-soft btn-sm" data-action="photo-pick" data-mode="camera" data-kind="' + kind + '" data-number="' + esc(number) + '">' + icon('camera') + ' 카메라로 찍기</button>' +
       '<button type="button" class="btn btn-soft btn-sm" data-action="photo-pick" data-mode="gallery" data-kind="' + kind + '" data-number="' + esc(number) + '">' + icon('image') + ' 앨범에서 고르기</button>' +
+      '<p class="fine photo-scan-hint">' + photoScanOptionHTML() + '<span>스캔 문서처럼 자동 보정합니다</span></p>' +
     '</div>';
   }
 
@@ -457,14 +599,16 @@
     if (imgs.length > 8) showToast('한 번에 최대 8장까지 추가됩니다');
     const batch = imgs.slice(0, 8);
     showToast('사진을 준비하는 중…');
+    const useScan = state.prefs.photoScan !== false;
     const added = [];
     for (let i = 0; i < batch.length; i++) {
       try {
-        const c = await compressImageFile(batch[i]);
+        const c = await processPhotoFile(batch[i], useScan, 0);
+        const extra = { origDataUrl: c.origDataUrl, origWidth: c.origWidth, origHeight: c.origHeight };
         if (target.inModal) {
-          added.push({ id: 'tmp_' + uid(), temp: true, kind: target.kind, number: target.number, dataUrl: c.dataUrl, width: c.width, height: c.height, bytes: c.bytes, createdAt: Date.now() + i });
+          added.push(Object.assign({ id: 'tmp_' + uid(), temp: true, kind: target.kind, number: target.number, dataUrl: c.dataUrl, width: c.width, height: c.height, bytes: c.bytes, createdAt: Date.now() + i }, extra));
         } else {
-          const rec = { id: 'ph_' + uid(), kind: target.kind, number: String(target.number), dataUrl: c.dataUrl, width: c.width, height: c.height, bytes: c.bytes, createdAt: Date.now() + i };
+          const rec = Object.assign({ id: 'ph_' + uid(), kind: target.kind, number: String(target.number), dataUrl: c.dataUrl, width: c.width, height: c.height, bytes: c.bytes, createdAt: Date.now() + i }, extra);
           try { await idbPhotoPut(rec); } catch (e) { showToast('이 브라우저에서는 사진을 저장할 수 없어요'); return; }
           addPhotoToState(rec);
           added.push(rec);
@@ -476,11 +620,12 @@
       state.modalPhotos = (state.modalPhotos || []).concat(added);
       renderLibPhotoList();
     } else {
+      if (useScan) state.ui.photoView[photoViewKey(target.kind, String(target.number))] = 'scan';
       state.photoVersion++;
       if (state.view === 'editor') renderViewer(true);
       if (state.view === 'library') renderLibrary();
     }
-    showToast(added.length + '장의 사진을 추가했습니다');
+    showToast(added.length + '장의 사진을 ' + (useScan ? '스캔 보정해 ' : '') + '추가했습니다');
   }
 
   function renderLibPhotoList() {
@@ -547,19 +692,22 @@
     if (idx < 0) { closeLightbox(); return; }
     const p = photos[idx];
     const label = lb.kind === 'hymn' ? '찬송가' : '교독문';
+    const view = photoViewMode(lb.kind, lb.number, photos);
     els.lightboxRoot.innerHTML =
       '<div class="lightbox" role="dialog" aria-modal="true" aria-label="사진 크게 보기">' +
         '<div class="lightbox-bar">' +
           '<div class="lightbox-title">' + label + ' ' + esc(lb.number) + ' <span>· ' + (idx + 1) + ' / ' + photos.length + '</span></div>' +
           '<div class="lightbox-actions">' +
+            photoViewToggleHTML(lb.kind, lb.number, photos, 'light') +
+            '<button type="button" class="icon-btn light sm" data-action="photo-rotate" data-kind="' + lb.kind + '" data-number="' + esc(lb.number) + '" data-photo="' + esc(p.id) + '" title="90° 회전" aria-label="사진 90도 회전">' + icon('rotate') + '</button>' +
             '<button type="button" class="icon-btn light sm" data-action="photo-delete-ask" data-kind="' + lb.kind + '" data-number="' + esc(lb.number) + '" data-photo="' + esc(p.id) + '" title="이 사진 삭제" aria-label="이 사진 삭제">' + icon('trash') + '</button>' +
             '<button type="button" class="icon-btn light sm" data-action="lightbox-close" title="닫기 (Esc)" aria-label="사진 닫기">' + icon('x') + '</button>' +
           '</div>' +
         '</div>' +
         (photos.length > 1 ? '<button type="button" class="lightbox-nav prev" data-action="lightbox-step" data-dir="-1" aria-label="이전 사진">' + icon('chevronLeft') + '</button>' : '') +
-        '<div class="lightbox-stage" id="lightboxStage"><img class="lightbox-img" id="lightboxImg" src="' + p.dataUrl + '" alt="' + label + ' ' + esc(lb.number) + ' 사진 ' + (idx + 1) + '" draggable="false"></div>' +
+        '<div class="lightbox-stage" id="lightboxStage"><img class="lightbox-img' + (photoCSSScan(p, view) ? ' lightbox-css-scan' : '') + '" id="lightboxImg" src="' + photoSrc(p, view) + '" alt="' + label + ' ' + esc(lb.number) + ' 사진 ' + (idx + 1) + '" draggable="false"></div>' +
         (photos.length > 1 ? '<button type="button" class="lightbox-nav next" data-action="lightbox-step" data-dir="1" aria-label="다음 사진">' + icon('chevronRight') + '</button>' : '') +
-        '<div class="lightbox-hint">사진을 탭하면 확대 · ' + (photos.length > 1 ? '← → 로 넘기기 · ' : '') + 'Esc 닫기</div>' +
+        '<div class="lightbox-hint">사진을 탭하면 확대 · ' + (photos.length > 1 ? '← → 로 넘기기 · ' : '') + '회전 · 스캔/원본 · Esc 닫기</div>' +
       '</div>';
     const img = $('#lightboxImg');
     if (img) {
@@ -575,6 +723,32 @@
       });
     }
     document.documentElement.classList.add('lightbox-open');
+  }
+  async function rotatePhoto(kind, number, photoId) {
+    const photos = getPhotos(kind, number);
+    const p = photos.find(x => x.id === photoId);
+    if (!p) return;
+    showToast('사진을 90° 회전하는 중…');
+    try {
+      const img = await loadImageFromDataUrl(p.origDataUrl || p.dataUrl);
+      const src = drawPhotoCanvas(img, 1600, 90);
+      const hasOrig = !!p.origDataUrl;
+      p.dataUrl = hasOrig ? canvasJpegDataUrl(scanPhotoCanvas(src), 0.82, 900000) : canvasJpegDataUrl(src, 0.82, 1400000);
+      p.width = src.width; p.height = src.height;
+      if (hasOrig) {
+        const orig = drawPhotoCanvas(img, 1280, 90);
+        p.origDataUrl = canvasJpegDataUrl(orig, 0.75, 700000);
+        p.origWidth = orig.width; p.origHeight = orig.height;
+      }
+      p.bytes = Math.round(p.dataUrl.length * 0.75) + (hasOrig ? Math.round(p.origDataUrl.length * 0.75) : 0);
+      p.rotated = ((p.rotated || 0) + 90) % 360;
+      try { await idbPhotoPut(p); } catch (e) { /* 저장 불가 시 화면만 반영 */ }
+      state.photoVersion++;
+      if (state.lightbox) renderLightbox();
+      if (state.view === 'editor') renderViewer(true);
+      if (state.view === 'library') renderLibrary();
+      showToast('사진을 90° 회전했습니다');
+    } catch (e) { showToast('사진을 회전하지 못했어요'); }
   }
 
   /* ------------------------------------------------------------
@@ -695,6 +869,25 @@
     }
     return null;
   }
+  /* 여러 구절을 한 번에 — 쉼표·슬래시·세미콜론·줄바꿈·공백으로 이어 적어도 순서대로(중복 제거) 모두 뽑는다 */
+  function parseLookupAll(str) {
+    const t = String(str == null ? '' : str).trim();
+    if (!t) return [];
+    const out = []; const seen = new Set();
+    scanRefs(t, { allowWhole: true, requireBoundary: false }).forEach(r => {
+      if (!r || seen.has(r.key)) return;
+      seen.add(r.key); out.push(r);
+    });
+    return out;
+  }
+  /* 성경 패널에 보여 줄 본문 목록 — 수동 다중 찾기 > 수동 단일 > 노트에서 감지된 모든 구절 순서대로 */
+  function bibleRefsToShow(note) {
+    if (state.ui.lookupRefs && state.ui.lookupRefs.length) return state.ui.lookupRefs;
+    if (state.ui.manualRef) return [state.ui.manualRef];
+    const refs = note ? getNoteRefs(note) : [];
+    if (refs.length) return refs;
+    return state.ui.activeRef ? [state.ui.activeRef] : [];
+  }
 
   function getNoteRefs(note) {
     const out = []; const seen = new Set();
@@ -749,7 +942,7 @@
         preacher: '김은혜 목사',
         scripture: '대하 3:17',
         hymns: ['310', '288'],
-        readings: ['15'],
+        readings: ['5'],
         body: '성전 앞에 세워진 두 놋 기둥은 장식이 아니라 증언이었다.\n\n' +
           '대하 3:17 — "그 두 기둥을 외소 앞에 세웠으니 좌편에 하나요 우편에 하나라 우편 것은 야긴이라 칭하고 좌편 것은 보아스라 칭하였더라"\n\n' +
           '1. 야긴 — \'그가 세우시리라\'\n' +
@@ -807,19 +1000,101 @@
     };
   }
 
+  /* 교독문 20편 — 개역한글(1961) 시편 원문을 데이터에서 그대로 읽어 인도자/회중 교독 형식으로 구성 */
+  const READING_SEED = [
+    { n: '1', ch: 1, title: '시편 1편 — 복 있는 사람' },
+    { n: '2', ch: 8, title: '시편 8편 — 주의 이름이 온 땅에 어찌 그리 아름다운지요' },
+    { n: '3', ch: 16, title: '시편 16편 — 하나님이여 나를 보호하소서' },
+    { n: '4', ch: 19, title: '시편 19편 — 하늘이 하나님의 영광을 선포하고' },
+    { n: '5', ch: 23, title: '시편 23편 — 여호와는 나의 목자시니' },
+    { n: '6', ch: 24, title: '시편 24편 — 땅과 거기 충만한 것이' },
+    { n: '7', ch: 27, title: '시편 27편 — 여호와는 나의 빛이요' },
+    { n: '8', ch: 34, title: '시편 34편 — 내가 여호와를 항상 송축함이여' },
+    { n: '9', ch: 42, title: '시편 42편 — 사슴이 시냇물을 찾기에 갈급함 같이' },
+    { n: '10', ch: 46, title: '시편 46편 — 하나님은 우리의 피난처시요' },
+    { n: '11', ch: 67, title: '시편 67편 — 하나님은 우리를 긍휼히 여기사' },
+    { n: '12', ch: 84, title: '시편 84편 — 만군의 여호와여 주의 장막이' },
+    { n: '13', ch: 91, title: '시편 91편 — 지존자의 은밀한 곳에 거하는 자' },
+    { n: '14', ch: 95, title: '시편 95편 — 오라 우리가 여호와께 노래하며' },
+    { n: '15', ch: 100, title: '시편 100편 — 온 땅이여 여호와께 즐거이 부를찌어다' },
+    { n: '16', ch: 103, title: '시편 103편 — 내 영혼아 여호와를 송축하라' },
+    { n: '17', ch: 121, title: '시편 121편 — 내가 산을 향하여 눈을 들리라' },
+    { n: '18', ch: 130, title: '시편 130편 — 여호와여 내가 깊은데서' },
+    { n: '19', ch: 136, title: '시편 136편 (1~9, 25~26절) — 여호와께 감사하라', verses: [1, 2, 3, 4, 5, 6, 7, 8, 9, 25, 26], refrain: true },
+    { n: '20', ch: 150, title: '시편 150편 — 할렐루야 그 성소에서 하나님을 찬양하며' },
+    { n: '21', book: '이사야', ch: 9, verses: [2, 3, 4, 5, 6, 7], title: '성탄절 — 이사야 9:2-7 · 큰 빛을 보고' }
+  ];
+  const READING_SOURCE = '출처: 개역한글(1961)';
+
   function buildSampleReadings() {
-    let v = () => '';
-    try {
-      const ps = state.bible.books.find(b => b.name === '시편') || state.bible.books[18];
-      const ch = ps.chapters[22];
-      v = n => ch[n - 1] || '';
-    } catch (e) { /* keep empty */ }
-    const text = v(1)
-      ? ['인도자: ' + v(1), '회중: ' + v(2), '인도자: ' + v(3), '회중: ' + v(4), '인도자: ' + v(5), '회중: ' + v(6), '모두: 아멘.'].join('\n')
-      : '';
-    return {
-      '15': { number: '15', title: '시편 23편', example: true, updatedAt: Date.now(), text: text }
+    const out = {};
+    const now = Date.now();
+    const bookCache = {};
+    const getBook = name => {
+      if (!(name in bookCache)) {
+        try { bookCache[name] = state.bible.books.find(b => b.name === name) || null; } catch (e) { bookCache[name] = null; }
+      }
+      return bookCache[name];
     };
+    READING_SEED.forEach(seed => {
+      const lines = [];
+      let book = seed.book ? getBook(seed.book) : getBook('시편');
+      if (!seed.book && !book) { try { book = state.bible.books[18]; } catch (e) { book = null; } }
+      if (book) {
+        const chapter = book.chapters[seed.ch - 1] || [];
+        const verseNums = seed.verses || chapter.map((_, i) => i + 1);
+        verseNums.forEach((vn, idx) => {
+          const text = chapter[vn - 1] || '';
+          if (!text) return;
+          const isLast = idx === verseNums.length - 1;
+          if (seed.refrain && !isLast) {
+            const cut = text.indexOf(' 그 인자하심이');
+            if (cut > 0) {
+              lines.push('인도자: ' + text.slice(0, cut));
+              lines.push('회중: ' + text.slice(cut + 1));
+            } else {
+              lines.push('인도자: ' + text);
+            }
+            return;
+          }
+          lines.push((isLast ? '모두: ' : (idx % 2 === 0 ? '인도자: ' : '회중: ')) + text);
+        });
+      }
+      if (lines.length) lines.push(READING_SOURCE);
+      out[seed.n] = { number: seed.n, title: seed.title, example: false, updatedAt: now, text: lines.join('\n') };
+    });
+    return out;
+  }
+
+  /* 기존 사용자에게도 새 교독문 20편이 보이도록 — 없는 번호만 추가하고, 사용자가 고친 항목·노트는 덮어쓰지 않는다 */
+  function mergeSeedReadings() {
+    const seed = buildSampleReadings();
+    let changed = false;
+    const legacy = state.readings['15'];
+    let keepLegacy15 = false;
+    if (legacy && legacy.example === true && (!legacy.title || legacy.title === '시편 23편')) {
+      // 자동 시드된 예시 15번(시편 23편)은 새 5번(시편 23편)으로 합치고, 15번을 쓰던 노트는 5번으로 옮긴다
+      delete state.readings['15'];
+      changed = true;
+      let notesChanged = false;
+      (Array.isArray(state.notes) ? state.notes : []).forEach(n => {
+        if (!n) return;
+        const list = Array.isArray(n.readings) ? n.readings.map(String) : parseNumList(n.readings);
+        if (list.includes('15')) {
+          n.readings = Array.from(new Set(list.map(x => x === '15' ? '5' : x)));
+          notesChanged = true;
+        }
+      });
+      if (notesChanged) saveJSON(K.notes, state.notes);
+    } else if (legacy) {
+      keepLegacy15 = true;
+    }
+    Object.keys(seed).forEach(id => {
+      if (keepLegacy15 && id === '5') return; // 사용자가 남긴 15번(시편 23편)과 중복되지 않게
+      if (!state.readings[id]) { state.readings[id] = seed[id]; changed = true; }
+    });
+    if (changed) saveJSON(K.readings, state.readings);
+    return changed;
   }
 
   function normalizeNote(n) {
@@ -849,7 +1124,16 @@
     let changed = false;
     if (!Array.isArray(state.notes)) { state.notes = buildSampleNotes(); saveJSON(K.notes, state.notes); changed = true; }
     if (!state.hymns || typeof state.hymns !== 'object') { state.hymns = buildSampleHymns(); saveJSON(K.hymns, state.hymns); changed = true; }
-    if (!state.readings || typeof state.readings !== 'object') { state.readings = buildSampleReadings(); saveJSON(K.readings, state.readings); changed = true; }
+    let readingsSeededNow = false;
+    if (!state.readings || typeof state.readings !== 'object' || Array.isArray(state.readings)) {
+      state.readings = buildSampleReadings();
+      saveJSON(K.readings, state.readings);
+      changed = true; readingsSeededNow = true;
+    }
+    if (!state.prefs.seedReadingsV2) {
+      if (!readingsSeededNow && mergeSeedReadings()) changed = true;
+      state.prefs.seedReadingsV2 = true; savePrefs();
+    }
     sanitizeState();
     return changed;
   }
@@ -1219,6 +1503,7 @@
     state.currentNoteId = id;
     state.ui.tab = 'bible';
     state.ui.manualRef = null;
+    state.ui.lookupRefs = null;
     state.ui.lookupError = ''; state.ui.lookupValue = '';
     state.ui.editingHymn = null; state.ui.editingReading = null;
     state.ui.editDraft = null;
@@ -1300,6 +1585,7 @@
     if (newly.length) {
       const target = newly[newly.length - 1];
       state.ui.manualRef = null;
+      state.ui.lookupRefs = null;
       state.ui.activeRef = target;
       state.ui.justDetectedKey = target.key;
       state.ui.tab = 'bible';
@@ -1330,6 +1616,7 @@
       const target = newly[0];
       state.ui.activeRef = target;
       state.ui.manualRef = null;
+      state.ui.lookupRefs = null;
       state.ui.tab = 'bible';
       state.ui.lookupError = '';
       state.ui.justDetectedKey = target.key;
@@ -1420,19 +1707,21 @@
     if (!ref) return;
     state.ui.activeRef = ref;
     state.ui.manualRef = ref;
+    if (state.ui.lookupRefs && !state.ui.lookupRefs.some(r => r.key === key)) state.ui.lookupRefs = null;
     state.ui.tab = 'bible';
     state.ui.lookupError = '';
     state.ui.lookupValue = '';
     if (isNarrow()) state.ui.mobilePane = 'viewer';
     updateMobilePane();
     renderDetectBar();
-    renderViewer();
+    renderViewer(true);
   }
 
   function applyRef(ref) {
     if (!ref) return;
     state.ui.activeRef = ref;
     state.ui.manualRef = ref;
+    if (state.ui.lookupRefs && !state.ui.lookupRefs.some(r => r.key === ref.key)) state.ui.lookupRefs = null;
     state.ui.tab = 'bible';
     state.ui.lookupError = '';
     state.ui.lookupValue = '';
@@ -1445,18 +1734,44 @@
   function applyLookup() {
     const input = $('#lookupInput');
     const val = (input ? input.value : state.ui.lookupValue) || '';
-    const ref = parseLookup(val);
-    if (!ref) {
+    const refs = parseLookupAll(val);
+    if (!refs.length) {
       state.ui.lookupValue = val;
       state.ui.lookupError = val.trim()
-        ? '구절을 찾을 수 없어요. 예: 요 3:16 · 시 23:1-6 · 대하 3:17'
+        ? '구절을 찾을 수 없어요. 예: 요 3:16 · 시 23:1-6 · 요 3:16, 롬 8:28'
         : '성경 구절을 입력해 주세요. 예: 요 3:16';
       renderViewer(true);
       const again = $('#lookupInput');
       if (again) again.focus();
       return;
     }
-    applyRef(ref);
+    if (refs.length === 1) { state.ui.lookupRefs = null; applyRef(refs[0]); return; }
+    state.ui.lookupRefs = refs;
+    state.ui.manualRef = null;
+    state.ui.activeRef = refs[0];
+    state.ui.tab = 'bible';
+    state.ui.lookupError = '';
+    state.ui.lookupValue = '';
+    if (isNarrow()) state.ui.mobilePane = 'viewer';
+    updateMobilePane();
+    renderDetectBar();
+    renderViewer(true);
+  }
+  function showAllBibleRefs() {
+    const note = curNote();
+    state.ui.manualRef = null;
+    state.ui.lookupRefs = null;
+    const refs = note ? getNoteRefs(note) : [];
+    state.ui.activeRef = refs[0] || null;
+    state.ui.tab = 'bible';
+    renderDetectBar();
+    renderViewer(true);
+  }
+  function focusBibleKey(key) {
+    const note = curNote();
+    const list = bibleRefsToShow(note);
+    const ref = list.find(r => r.key === key) || (note ? getNoteRefs(note).find(r => r.key === key) : null);
+    if (ref) applyRef(ref);
   }
 
   function chapterStep(dir) {
@@ -1493,6 +1808,10 @@
 
     const tab = state.ui.tab;
     const sigParts = [note.id, tab, state.ui.activeRef && state.ui.activeRef.key, state.ui.manualRef && state.ui.manualRef.key, state.ui.lookupError, state.bibleVersion];
+    if (tab === 'bible') {
+      sigParts.push(getNoteRefs(note).map(r => r.key).join('|'));
+      sigParts.push((state.ui.lookupRefs || []).map(r => r.key).join('|'));
+    }
     if (tab !== 'bible') {
       sigParts.push(note.hymns, note.readings, state.libVersion, state.photoVersion, state.ui.editingHymn, state.ui.editingReading, state.ui.addingHymn, state.ui.addingReading, state.ui.photoMenu, state.ui.editDraft);
     }
@@ -1509,23 +1828,39 @@
     applyVerseSize();
   }
 
+  function bibleChipRowHTML(list, viewKey) {
+    let html = '<div class="bible-chip-row" role="group" aria-label="감지된 본문">';
+    html += '<button type="button" class="ref-pill all-pill' + (viewKey === '__all__' ? ' active' : '') + '" data-action="bible-show-all" aria-pressed="' + (viewKey === '__all__') + '">전체 보기</button>';
+    html += list.map(r => '<button type="button" class="ref-pill' + (viewKey === r.key ? ' active' : '') + '" data-action="bible-focus" data-key="' + esc(r.key) + '" title="' + esc(refFull(r)) + '로 집중해서 보기" aria-pressed="' + (viewKey === r.key) + '">' + icon('book') + esc(refShort(r)) + '</button>').join('');
+    html += '</div>';
+    return html;
+  }
+  function focusVersesOf(ref) {
+    const book = state.bible.books[ref.b];
+    const chVerses = book.chapters[ref.c - 1] || [];
+    const out = [];
+    if (ref.whole) chVerses.forEach((t, i) => out.push({ n: i + 1, t: t }));
+    else for (let v = ref.v1; v <= ref.v2; v++) { if (chVerses[v - 1] != null) out.push({ n: v, t: chVerses[v - 1] }); }
+    return out;
+  }
+
   function bibleTabHTML(note) {
     const meta = state.bible.meta;
-    const ref = state.ui.activeRef;
     const lookup = '<div class="lookup-wrap">' +
       '<div class="lookup-field">' + icon('search') +
-        '<input id="lookupInput" type="text" inputmode="search" enterkeyhint="search" autocomplete="off" spellcheck="false" placeholder="성경 찾기 · 예: 요 3:16, 시 23" value="' + esc(state.ui.lookupValue || '') + '" aria-label="성경 구절 찾기">' +
+        '<input id="lookupInput" type="text" inputmode="search" enterkeyhint="search" autocomplete="off" spellcheck="false" placeholder="성경 찾기 · 예: 요 3:16, 롬 8:28" value="' + esc(state.ui.lookupValue || '') + '" aria-label="성경 구절 찾기">' +
         '<span class="lookup-hint">↵</span>' +
       '</div>' +
       (state.ui.lookupError ? '<div class="lookup-error">' + esc(state.ui.lookupError) + '</div>' : '') +
     '</div>';
 
-    if (!ref) {
+    const list = bibleRefsToShow(note);
+    if (!list.length) {
       return lookup +
         '<div class="empty-state">' +
           '<div class="empty-art">' + icon('book') + '</div>' +
           '<h3>본문 구절을 곁에 두세요</h3>' +
-          '<p>노트에 성경 구절을 적으면(예: <b>요3:16</b>, <b>대하 3:17</b>, <b>시 23:1-6</b>) 이곳에 바로 나타납니다.</p>' +
+          '<p>노트에 성경 구절을 적으면(예: <b>요3:16</b>, <b>대하 3:17</b>, <b>시 23:1-6</b>) 이곳에 바로 나타납니다.<br>여러 구절을 적으면(예: <b>마1:21-23, 요1:1-14</b>) 차례대로 모두 보여 드려요.</p>' +
           '<div class="empty-chips">' +
             '<button class="ref-pill" data-action="example-ref" data-ref="요 3:16">요 3:16</button>' +
             '<button class="ref-pill" data-action="example-ref" data-ref="시 23:1-6">시 23:1-6</button>' +
@@ -1535,27 +1870,59 @@
         '</div>';
     }
 
+    const idx = clamp(Number(state.prefs.verseSize) || 0, 0, VERSE_SIZES.length - 1);
+    const fontCtrl = '<div class="font-ctrl" role="group" aria-label="본문 글자 크기">' +
+          '<button id="fontDec" data-action="font-dec" aria-label="글자 작게"' + (idx <= 0 ? ' disabled' : '') + '>A−</button>' +
+          '<button id="fontEnc" data-action="font-enc" aria-label="글자 크게"' + (idx >= VERSE_SIZES.length - 1 ? ' disabled' : '') + '>A+</button>' +
+        '</div>';
+    const lic = state.bibleSource === 'custom' ? (meta.license || '가져온 성경 데이터') : '퍼블릭 도메인';
+    const credit = [meta.translation, meta.copyright, lic].filter(Boolean).join(' · ');
+    const creditHTML = '<div class="bible-credit"><span>' + esc(credit) + '</span><span>' + (state.bibleSource === 'custom' ? '내 기기에 저장된 성경' : '성경전서 개역한글판') + '</span></div>';
+
+    // 노트에 감지된 구절이 2개 이상이면 — 전체 보기 + 구절 칩을 상단에 둔다
+    const noteRefs = getNoteRefs(note);
+    const chipSource = (state.ui.lookupRefs && state.ui.lookupRefs.length) ? state.ui.lookupRefs : noteRefs;
+    const showChips = chipSource.length > 1;
+    const chipViewKey = list.length > 1 ? '__all__' : ((state.ui.manualRef && state.ui.manualRef.key) || '__all__');
+    const chips = showChips ? bibleChipRowHTML(chipSource, chipViewKey) : '';
+
+    // 기본: 감지된 본문을 위에서 아래로 차례대로(구분선 카드)
+    if (list.length > 1) {
+      let multi = lookup + chips +
+        '<div class="verse-head">' +
+          '<div><div class="eyebrow">성경 · ' + esc(meta.translation || '개역한글판 (1961)') + ' · 본문 ' + list.length + '개</div><h2 class="ref-title">감지된 본문 <span class="ref-num">' + list.length + '</span></h2></div>' +
+          fontCtrl +
+        '</div>';
+      list.forEach(r => {
+        const book = state.bible.books[r.b];
+        const focusVerses = focusVersesOf(r);
+        const titleHTML = esc(book.name) + ' <span class="ref-num">' + esc(r.whole ? r.c + '장' : refNumText(r)) + '</span>';
+        multi += '<section class="bible-block" id="bible-ref-' + esc(r.key) + '" data-key="' + esc(r.key) + '">' +
+          '<div class="bible-block-head">' +
+            '<h3 class="ref-title">' + titleHTML + '</h3>' +
+            '<button type="button" class="btn btn-ghost btn-sm" data-action="bible-focus" data-key="' + esc(r.key) + '" title="이 본문만 집중해서 보기">' + icon('book') + ' 자세히</button>' +
+          '</div>' +
+          '<div class="focus-verse">' + focusVerses.map(v => '<p class="verse-text"><span class="vnum">' + v.n + '</span>' + esc(v.t) + '</p>').join('') + '</div>' +
+        '</section>';
+      });
+      multi += creditHTML;
+      return multi;
+    }
+
+    const ref = list[0];
     const book = state.bible.books[ref.b];
     const chVerses = book.chapters[ref.c - 1] || [];
-    const idx = clamp(Number(state.prefs.verseSize) || 0, 0, VERSE_SIZES.length - 1);
     const titleHTML = esc(book.name) + ' <span class="ref-num">' + esc(ref.whole ? ref.c + '장' : refNumText(ref)) + '</span>';
 
-    const focusVerses = [];
-    if (ref.whole) chVerses.forEach((t, i) => focusVerses.push({ n: i + 1, t: t }));
-    else for (let v = ref.v1; v <= ref.v2; v++) { if (chVerses[v - 1] != null) focusVerses.push({ n: v, t: chVerses[v - 1] }); }
+    const focusVerses = focusVersesOf(ref);
 
     const hasContext = !ref.whole && chVerses.length > (ref.v2 - ref.v1 + 1);
     const showNav = book.chapters.length > 1;
-    const lic = state.bibleSource === 'custom' ? (meta.license || '가져온 성경 데이터') : '퍼블릭 도메인';
-    const credit = [meta.translation, meta.copyright, lic].filter(Boolean).join(' · ');
 
-    let html = lookup +
+    let html = lookup + chips +
       '<div class="verse-head">' +
         '<div><div class="eyebrow">성경 · ' + esc(meta.translation || '개역한글판 (1961)') + '</div><h2 class="ref-title">' + titleHTML + '</h2></div>' +
-        '<div class="font-ctrl" role="group" aria-label="본문 글자 크기">' +
-          '<button id="fontDec" data-action="font-dec" aria-label="글자 작게"' + (idx <= 0 ? ' disabled' : '') + '>A−</button>' +
-          '<button id="fontEnc" data-action="font-enc" aria-label="글자 크게"' + (idx >= VERSE_SIZES.length - 1 ? ' disabled' : '') + '>A+</button>' +
-        '</div>' +
+        fontCtrl +
       '</div>' +
       '<div class="focus-verse">' + focusVerses.map(v => '<p class="verse-text"><span class="vnum">' + v.n + '</span>' + esc(v.t) + '</p>').join('') + '</div>';
 
@@ -1575,7 +1942,7 @@
         }).join('') + '</ol>';
       }
     }
-    html += '<div class="bible-credit"><span>' + esc(credit) + '</span><span>' + (state.bibleSource === 'custom' ? '내 기기에 저장된 성경' : '성경전서 개역한글판') + '</span></div>';
+    html += creditHTML;
     return html;
   }
 
@@ -1611,7 +1978,7 @@
       '</div>';
     }
     const photoHTML = renderPhotoGrid('hymn', num, photos);
-    const foot = '<div class="card-media-foot">' + photoFootHTML('hymn', num) + '</div>';
+    const foot = '<div class="card-media-foot">' + photoFootHTML('hymn', num, photos) + '</div>';
     if ((h && (h.lyrics || h.title)) || photos.length) {
       const title = (h && h.title) || ('찬송가 ' + num);
       const subBits = (h && h.example ? '<span class="tag gold">예시</span>' : '') + '<span>찬송가 ' + esc(num) + '번</span>' + (photos.length ? ' <span class="photo-count-badge">' + icon('camera') + ' 사진 ' + photos.length + '장</span>' : '');
@@ -1717,7 +2084,7 @@
     }
     const roleNames = { leader: '인도자', people: '회중', all: '모두', plain: '' };
     const photoHTML = renderPhotoGrid('reading', num, photos);
-    const foot = '<div class="card-media-foot">' + photoFootHTML('reading', num) + '</div>';
+    const foot = '<div class="card-media-foot">' + photoFootHTML('reading', num, photos) + '</div>';
     if ((r && (r.text || r.title)) || photos.length) {
       const rows = r && r.text ? parseReadingLines(r.text).map(x =>
         '<div class="rr-line ' + x.role + '"><span class="rr-role">' + roleNames[x.role] + '</span><p class="rr-text">' + esc(x.text) + '</p></div>'
@@ -1966,6 +2333,7 @@
         '<div class="photo-add-controls">' +
           '<button type="button" class="btn btn-soft btn-sm" data-action="photo-pick" data-mode="camera" data-kind="' + pk + '" data-number="">' + icon('camera') + ' 카메라로 찍기</button>' +
           '<button type="button" class="btn btn-ghost btn-sm" data-action="photo-pick" data-mode="gallery" data-kind="' + pk + '" data-number="">' + icon('image') + ' 앨범에서 고르기</button>' +
+          '<p class="fine photo-scan-hint">' + photoScanOptionHTML() + '<span>스캔 문서처럼 자동 보정합니다</span></p>' +
         '</div>' +
       '</div>';
     let fields;
@@ -2007,7 +2375,7 @@
     deleted.forEach(id => { removePhotoFromState(id); idbPhotoDelete(id).catch(() => {}); });
     const temps = (state.modalPhotos || []).filter(p => p.temp);
     temps.forEach(p => {
-      const rec = { id: 'ph_' + uid(), kind: kind, number: String(number), dataUrl: p.dataUrl, width: p.width, height: p.height, bytes: p.bytes, createdAt: Date.now() };
+      const rec = { id: 'ph_' + uid(), kind: kind, number: String(number), dataUrl: p.dataUrl, origDataUrl: p.origDataUrl || '', width: p.width, height: p.height, origWidth: p.origWidth || p.width, origHeight: p.origHeight || p.height, bytes: p.bytes, createdAt: Date.now() };
       addPhotoToState(rec);
       idbPhotoPut(rec).catch(() => {});
     });
@@ -2342,6 +2710,8 @@
       case 'set-tab': setTab(el.dataset.tab); break;
       case 'flip-panes': toggleFlip(); break;
       case 'select-ref': selectRefByKey(el.dataset.key); break;
+      case 'bible-show-all': showAllBibleRefs(); break;
+      case 'bible-focus': focusBibleKey(el.dataset.key); break;
       case 'example-ref': applyRef(parseLookup(el.dataset.ref || '')); break;
       case 'font-dec': changeFont(-1); break;
       case 'font-enc': changeFont(1); break;
@@ -2398,6 +2768,16 @@
       case 'photo-add-cancel': state.ui.photoMenu = null; renderViewer(true); break;
       case 'photo-pick': pickPhotoSource(el); break;
       case 'photo-open': openLightbox(el.dataset.kind, el.dataset.number, el.dataset.photo); break;
+      case 'photo-view': {
+        const vKind = el.dataset.kind === 'reading' ? 'reading' : 'hymn';
+        const vNum = String(el.dataset.number || '');
+        state.ui.photoView[photoViewKey(vKind, vNum)] = el.dataset.view === 'orig' ? 'orig' : 'scan';
+        if (state.lightbox) renderLightbox();
+        if (state.view === 'editor') renderViewer(true);
+        if (state.view === 'library') renderLibrary();
+        break;
+      }
+      case 'photo-rotate': rotatePhoto(el.dataset.kind === 'reading' ? 'reading' : 'hymn', String(el.dataset.number || ''), el.dataset.photo); break;
       case 'photo-delete-ask':
         closeLightbox();
         askDeletePhoto(el.dataset.kind === 'reading' ? 'reading' : 'hymn', String(el.dataset.number || ''), el.dataset.photo);
@@ -2581,7 +2961,14 @@
     // --- delegated change (file inputs) ---
     document.addEventListener('change', e => {
       const t = e.target;
-      if (!t || !t.id) return;
+      if (!t) return;
+      if (t.matches && t.matches('[data-scan-opt]')) {
+        state.prefs.photoScan = !!t.checked; savePrefs();
+        $$('[data-scan-opt]').forEach(cb => { cb.checked = !!t.checked; });
+        showToast(t.checked ? '사진을 스캔 문서처럼 자동 보정해 추가합니다' : '사진을 원본 그대로 추가합니다');
+        return;
+      }
+      if (!t.id) return;
       if (t.id === 'fileBackup' && t.files && t.files[0]) { const f = t.files[0]; t.value = ''; handleBackupFile(f); }
       else if (t.id === 'fileBible' && t.files && t.files[0]) { const f = t.files[0]; t.value = ''; handleBibleFile(f); }
       else if (t.id === 'photoCameraInput' || t.id === 'photoGalleryInput') {
