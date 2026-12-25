@@ -129,7 +129,8 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const todayISO = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
-  const isNarrow = () => window.matchMedia('(max-width: 960px)').matches;
+  // 단일 패널(노트↔말씀 전환)은 좁은 폰 폭(760px 미만)에서만 — iPad(768px 이상)는 항상 좌우 2단
+  const isNarrow = () => window.matchMedia('(max-width: 760px)').matches;
 
   function fmtDateKR(iso) {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
@@ -309,7 +310,9 @@
       saveState: 'idle',
       justDetectedKey: null,
       viewerSig: '',
-      mobilePane: 'note'
+      mobilePane: 'note',
+      chipWrap: { detect: false, viewer: false },
+      renderedActiveKey: ''
     }
   };
 
@@ -326,7 +329,7 @@
       navCountNotes: $('#navCountNotes'), navCountHymns: $('#navCountHymns'), navCountReadings: $('#navCountReadings'),
       crumbTitle: $('#crumbTitle'), saveState: $('#saveState'),
       split: $('#split'), divider: $('#divider'), noteScroll: $('#noteScroll'),
-      noteTitle: $('#noteTitle'), noteDate: $('#noteDate'), noteDateDisplay: $('#noteDateDisplay'), noteTime: $('#noteTime'), noteService: $('#noteService'),
+      noteTitle: $('#noteTitle'), noteDate: $('#noteDate'), noteDateDisplay: $('#noteDateDisplay'), noteTime: $('#noteTime'), noteTimeField: $('#noteTimeField'), noteService: $('#noteService'),
       notePreacher: $('#notePreacher'), noteScripture: $('#noteScripture'),
       noteHymns: $('#noteHymns'), noteReadings: $('#noteReadings'), noteBody: $('#noteBody'),
       detectPills: $('#detectPills'), wordCount: $('#wordCount'),
@@ -1559,7 +1562,7 @@
     const ta = els.noteBody;
     if (!ta) return;
     ta.style.height = 'auto';
-    ta.style.height = Math.max(ta.scrollHeight, 320) + 'px';
+    ta.style.height = Math.max(ta.scrollHeight, 360) + 'px';
   }
   function updateWordCount() {
     if (!els.wordCount || !els.noteBody) return;
@@ -1706,11 +1709,18 @@
     return false;
   }
 
+  function syncTimePlaceholder() {
+    if (!els.noteTimeField) return;
+    const has = TIME_RE.test(String(els.noteTime ? els.noteTime.value : ''));
+    els.noteTimeField.classList.toggle('has-value', has);
+  }
+
   function fillEditorFields(note) {
     els.noteTitle.value = note.title || '';
     els.noteDate.value = note.date || todayISO();
     if (els.noteDateDisplay) els.noteDateDisplay.textContent = fmtDateShort(els.noteDate.value);
     if (els.noteTime) els.noteTime.value = TIME_RE.test(String(note.time || '')) ? note.time : '';
+    syncTimePlaceholder();
     fillServiceOptions(note.service);
     updateServiceAutoHint(note);
     els.notePreacher.value = note.preacher || '';
@@ -1733,13 +1743,36 @@
     const activeKey = state.ui.activeRef && state.ui.activeRef.key;
     if (!refs.length) {
       els.detectPills.innerHTML = '<span class="detect-empty">본문 구절을 적으면 여기에 나타납니다 · 예: 요3:16, 대하 3:17</span>';
+      updateDetectToggle(0);
       return;
     }
     els.detectPills.innerHTML = refs.map(r => {
       const cls = 'ref-pill' + (r.key === activeKey ? ' active' : '') + (r.key === state.ui.justDetectedKey ? ' just-new' : '');
       return '<button class="' + cls + '" data-action="select-ref" data-key="' + esc(r.key) + '" title="' + esc(refFull(r)) + '">' + icon('book') + esc(refShort(r)) + '</button>';
     }).join('');
+    updateDetectToggle(refs.length);
+    // 새로 감지된 칩이 1줄 스크롤 범위 밖이면 가로 방향으로만 보이게 함 (v5)
+    if (state.ui.justDetectedKey && !state.ui.chipWrap.detect) {
+      const just = els.detectPills.querySelector('.just-new');
+      if (just) {
+        const c = just.getBoundingClientRect(), p = els.detectPills.getBoundingClientRect();
+        if (c.right > p.right) els.detectPills.scrollLeft += c.right - p.right + 8;
+        else if (c.left < p.left) els.detectPills.scrollLeft -= p.left - c.left + 8;
+      }
+    }
     state.ui.justDetectedKey = null;
+  }
+
+  /* 감지된 말씀 바 — 기본 1줄 가로 스크롤, 칩이 많을 때만 펼치기/접기 토글 (v5) */
+  function updateDetectToggle(count) {
+    const btn = document.getElementById('detectToggle');
+    const open = !!state.ui.chipWrap.detect;
+    if (els.detectPills) els.detectPills.classList.toggle('expanded', open && count > 0);
+    if (!btn) return;
+    btn.hidden = count <= 3;
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btn.setAttribute('aria-label', (open ? '감지된 말씀 접기' : '감지된 말씀 펼치기') + ' (구절 ' + count + '개)');
+    btn.innerHTML = (open ? '접기 ▴' : '펼치기 ▾') + ' <span class="chip-count">' + count + '</span>';
   }
 
   function pickRefNearCursor(refs, pos) {
@@ -1986,6 +2019,7 @@
     if (tab === 'bible') {
       sigParts.push(getNoteRefs(note).map(r => r.key).join('|'));
       sigParts.push((state.ui.lookupRefs || []).map(r => r.key).join('|'));
+      sigParts.push(state.ui.chipWrap.viewer ? 'wrap1' : 'wrap0');
     }
     if (tab !== 'bible') {
       sigParts.push(note.hymns, note.readings, state.libVersion, state.photoVersion, state.ui.editingHymn, state.ui.editingReading, state.ui.addingHymn, state.ui.addingReading, state.ui.photoMenu, state.ui.editDraft);
@@ -2000,13 +2034,49 @@
     else html = readingTabHTML(note);
     els.viewerBody.innerHTML = html;
     els.viewerBody.scrollTop = 0;
+    const ak = state.ui.activeRef && state.ui.activeRef.key;
+    // 새로 감지된 구절(또는 머리에서 고른 구절)이 바뀌면 오른쪽 패널 안에서만 그 본문/칩으로 이동 (v5)
+    if (state.ui.tab === 'bible' && ak) {
+      if (!state.ui.chipWrap.viewer) {
+        const row = els.viewerBody.querySelector('.bible-chip-row');
+        const act = row ? (row.querySelector('.ref-pill.current') || row.querySelector('.ref-pill.active')) : null;
+        if (row && act) {
+          const ar = act.getBoundingClientRect(), rr = row.getBoundingClientRect();
+          if (ar.right > rr.right) row.scrollLeft += ar.right - rr.right + 8;
+          else if (ar.left < rr.left) row.scrollLeft -= rr.left - ar.left + 8;
+        }
+      }
+      const multi = !state.ui.manualRef && !(state.ui.lookupRefs && state.ui.lookupRefs.length);
+      if (multi && ak !== state.ui.renderedActiveKey) {
+        let blk = null;
+        try { blk = els.viewerBody.querySelector('.bible-block[data-key="' + CSS.escape(ak) + '"]'); } catch (e) { blk = null; }
+        if (blk) {
+          const vb = els.viewerBody;
+          const top = blk.getBoundingClientRect().top - vb.getBoundingClientRect().top + vb.scrollTop - 8;
+          vb.scrollTop = Math.max(0, top);
+        }
+      }
+    }
+    state.ui.renderedActiveKey = ak || '';
     applyVerseSize();
   }
 
   function bibleChipRowHTML(list, viewKey) {
-    let html = '<div class="bible-chip-row" role="group" aria-label="감지된 본문">';
+    const open = !!state.ui.chipWrap.viewer;
+    let html = '<div class="bible-chips">';
+    html += '<div class="bible-chip-row' + (open ? ' expanded' : '') + '" role="group" aria-label="감지된 본문">';
     html += '<button type="button" class="ref-pill all-pill' + (viewKey === '__all__' ? ' active' : '') + '" data-action="bible-show-all" aria-pressed="' + (viewKey === '__all__') + '">전체 보기</button>';
-    html += list.map(r => '<button type="button" class="ref-pill' + (viewKey === r.key ? ' active' : '') + '" data-action="bible-focus" data-key="' + esc(r.key) + '" title="' + esc(refFull(r)) + '로 집중해서 보기" aria-pressed="' + (viewKey === r.key) + '">' + icon('book') + esc(refShort(r)) + '</button>').join('');
+    const curKey = state.ui.activeRef && state.ui.activeRef.key;
+    html += list.map(r => {
+      const focused = viewKey === r.key;
+      const isCurrent = !focused && viewKey === '__all__' && curKey === r.key;
+      return '<button type="button" class="ref-pill' + (focused ? ' active' : '') + (isCurrent ? ' current' : '') + '" data-action="bible-focus" data-key="' + esc(r.key) + '" title="' + esc(refFull(r)) + '로 집중해서 보기" aria-pressed="' + focused + '"' + (isCurrent ? ' aria-current="true"' : '') + '>' + icon('book') + esc(refShort(r)) + '</button>';
+    }).join('');
+    html += '</div>';
+    if (list.length > 3) {
+      html += '<button type="button" class="chip-toggle" data-action="toggle-chip-wrap" data-where="viewer" aria-expanded="' + (open ? 'true' : 'false') + '" aria-label="' + (open ? '본문 칩 접기' : '본문 칩 펼치기') + ' (구절 ' + list.length + '개)">' +
+        (open ? '접기 ▴' : '펼치기 ▾') + ' <span class="chip-count">' + list.length + '</span></button>';
+    }
     html += '</div>';
     return html;
   }
@@ -2893,6 +2963,13 @@
       case 'chapter-step': chapterStep(Number(el.dataset.dir) || 0); break;
       case 'pick-verse': pickVerse(Number(el.dataset.b), Number(el.dataset.c), Number(el.dataset.v)); break;
       case 'mobile-pane': state.ui.mobilePane = el.dataset.pane === 'viewer' ? 'viewer' : 'note'; updateMobilePane(); break;
+      case 'toggle-chip-wrap': {
+        const where = el.dataset.where === 'detect' ? 'detect' : 'viewer';
+        state.ui.chipWrap[where] = !state.ui.chipWrap[where];
+        if (where === 'detect') renderDetectBar();
+        else renderViewer(true);
+        break;
+      }
 
       case 'hymn-add-open':
         state.ui.addingHymn = true; state.ui.addingReading = false;
@@ -3015,7 +3092,13 @@
     if (!els.viewerBody || !number) return;
     let card = null;
     try { card = els.viewerBody.querySelector('.' + selector + '[data-number="' + CSS.escape(number) + '"]'); } catch (e) { card = null; }
-    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (!card) return;
+    // 오른쪽 패널 안에서만 스크롤 — 페이지나 왼쪽 노트를 움직이지 않음 (v5)
+    const vb = els.viewerBody;
+    const top = card.getBoundingClientRect().top - vb.getBoundingClientRect().top + vb.scrollTop - 6;
+    const max = Math.max(0, vb.scrollHeight - vb.clientHeight);
+    const target = Math.min(max, Math.max(0, top));
+    try { vb.scrollTo({ top: target, behavior: 'smooth' }); } catch (e) { vb.scrollTop = target; }
   }
 
   /* ------------------------------------------------------------
@@ -3073,6 +3156,18 @@
   function clearKbFocus() {
     if (kbFocusEl) { kbFocusEl.classList.remove('kb-focus'); kbFocusEl = null; }
   }
+  /* 왼쪽 노트 패널 안에서만 세로로 스크롤 — scrollIntoView는 페이지를 옆으로 밀 수 있어 쓰지 않음 (v5) */
+  function scrollNoteFieldIntoView(el) {
+    const sc = els.noteScroll;
+    if (!sc || !el || !sc.contains(el)) return;
+    try {
+      const er = el.getBoundingClientRect();
+      const sr = sc.getBoundingClientRect();
+      const pad = 12;
+      if (er.top < sr.top + pad) { sc.scrollTop = Math.max(0, sc.scrollTop - (sr.top + pad - er.top)); return; }
+      if (er.height <= sr.height - pad * 2 && er.bottom > sr.bottom - pad) sc.scrollTop += er.bottom - (sr.bottom - pad);
+    } catch (e) { /* layout unavailable */ }
+  }
   function focusNoteField(id) {
     const el = document.getElementById(id);
     if (!el) return false;
@@ -3081,7 +3176,7 @@
     if (document.activeElement !== el) { try { el.focus(); } catch (e) {} }
     el.classList.add('kb-focus');
     kbFocusEl = el;
-    try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { try { el.scrollIntoView(false); } catch (e2) {} }
+    scrollNoteFieldIntoView(el);
     return true;
   }
   function noteFormOpen() {
@@ -3159,6 +3254,7 @@
       const onTime = () => {
         const n = curNote(); if (!n) return;
         n.time = TIME_RE.test(els.noteTime.value) ? els.noteTime.value : '';
+        syncTimePlaceholder();
         applyAutoService(true);
         scheduleSave();
       };
@@ -3186,14 +3282,29 @@
     els.divider.addEventListener('keydown', onDividerKey);
 
     // --- delegated click ---
+    // 성경 구절 칩·장 이동처럼 오른쪽 말씀 창만 바꾸는 동작은 타이핑 중인 에디터의 포커스를 빼앗지 않음 (v5)
+    const KEEP_FOCUS_ACTIONS = { 'select-ref': 1, 'bible-focus': 1, 'bible-show-all': 1, 'pick-verse': 1, 'chapter-step': 1, 'toggle-chip-wrap': 1, 'set-tab': 1, 'flip-panes': 1, 'font-dec': 1, 'font-enc': 1 };
     document.addEventListener('click', e => {
       const el = e.target.closest ? e.target.closest('[data-action]') : null;
       if (!el) return;
+      const keep = !!KEEP_FOCUS_ACTIONS[el.dataset.action];
+      const prev = keep ? document.activeElement : null;
       // backdrop click closes modal
       handleAction(el.dataset.action, el, e);
+      if (keep && prev && prev !== document.activeElement && !(prev.classList && prev.classList.contains('modal-backdrop')) && prev.closest && prev.closest('#paneNote')) {
+        try { prev.focus({ preventScroll: true }); } catch (err) { try { prev.focus(); } catch (e2) {} }
+      }
     });
     document.addEventListener('mousedown', e => {
-      if (e.target && e.target.classList && e.target.classList.contains('modal-backdrop')) closeModal();
+      const t = e.target;
+      if (t && t.classList && t.classList.contains('modal-backdrop')) { closeModal(); return; }
+      // 구절 칩·탭·글자 크기 버튼을 눌러도 포커스가 옮겨가지 않게 (iPad 키보드·자동완성 바 유지, v5)
+      const pill = t && t.closest ? t.closest(
+        '#detectPills .ref-pill, #detectToggle, ' +
+        '#paneViewer .tab, #paneViewer .flip-btn, #paneViewer .ref-pill, #paneViewer .chip-toggle, ' +
+        '#paneViewer .font-ctrl button, #paneViewer .chapter-nav button, #paneViewer .bible-block-head .btn, #paneViewer .bible-chip-row button'
+      ) : null;
+      if (pill) e.preventDefault();
     });
 
     // --- delegated input ---

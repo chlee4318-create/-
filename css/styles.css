@@ -94,8 +94,8 @@
 
 /* ---------- Base ---------- */
 *, *::before, *::after { box-sizing: border-box; }
-html, body { height: 100%; }
-html { -webkit-text-size-adjust: 100%; }
+html, body { height: 100%; max-width: 100%; overflow-x: hidden; }
+html { -webkit-text-size-adjust: 100%; overflow: hidden; }
 body {
   margin: 0;
   font-family: var(--font-ui);
@@ -108,6 +108,8 @@ body {
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
   overflow: hidden;
+  width: 100%;
+  overscroll-behavior: none;
 }
 body::before {
   content: "";
@@ -260,9 +262,23 @@ kbd {
   position: relative;
   z-index: 1;
   display: flex;
+  width: 100%;
+  max-width: 100%;
+  height: 100vh;
+  height: 100svh;
   height: 100dvh;
   overflow: hidden;
 }
+/* 편집 뷰 — 화면 밖으로 밀리지 않도록 외곽을 화면 높이로 잠금 (v5) */
+.app[data-view="editor"] {
+  height: 100vh;
+  height: 100svh;
+  height: 100dvh;
+  max-width: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.app[data-view="editor"] .content { overflow: hidden; }
 
 /* Sidebar */
 .sidebar {
@@ -455,8 +471,12 @@ kbd {
 .content {
   flex: 1;
   min-width: 0;
+  min-height: 0;
+  height: 100vh;
+  height: 100svh;
   height: 100dvh;
   position: relative;
+  overflow: hidden;
 }
 .view { height: 100%; }
 .view-home, .view-library {
@@ -883,7 +903,7 @@ kbd {
 .lib-card.add-card { min-height: 170px; }
 
 /* ---------- Editor ---------- */
-.view-editor { display: flex; flex-direction: column; overflow: hidden; }
+.view-editor { display: flex; flex-direction: column; overflow: hidden; height: 100%; min-height: 0; }
 .editor-topbar {
   flex: 0 0 58px;
   display: flex;
@@ -940,30 +960,38 @@ kbd {
 .split {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   display: flex;
-  padding: 14px 18px 18px 22px;
+  padding: 12px 18px 14px 22px;
   position: relative;
+  overflow: hidden;
 }
 .split.flipped { flex-direction: row-reverse; }
 
+/* 왼쪽 노트 패널 — 자체 세로 스크롤만 허용, 좌우로 절대 밀리지 않음 */
 .pane-note {
   flex: 0 0 calc((100% - 16px) * var(--note-ratio));
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   container-type: inline-size;
 }
 .note-scroll {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   display: flex;
   flex-direction: column;
-  padding: 4px 8px 20px 2px;
+  padding: 4px 8px 16px 2px;
   scrollbar-gutter: stable;
 }
-.title-field { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 12px; }
+.title-field { display: flex; flex-direction: column; gap: 4px; margin: 0 0 8px; }
 .title-label { font-size: 12px; font-weight: 700; color: var(--accent); letter-spacing: .02em; }
 .title-input {
   width: 100%;
@@ -972,11 +1000,11 @@ kbd {
   background: var(--surface);
   font-family: var(--font-serif);
   font-weight: 700;
-  font-size: 26px;
-  line-height: 1.35;
+  font-size: 24px;
+  line-height: 1.3;
   letter-spacing: -.02em;
   color: var(--text);
-  padding: 11px 14px 13px;
+  padding: 8px 12px 10px;
   border-radius: 12px;
   box-shadow: var(--shadow-sm);
   transition: border-color .2s, box-shadow .2s, background-color .25s;
@@ -989,20 +1017,39 @@ kbd {
 .meta-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(0, .8fr) minmax(0, 1fr) minmax(0, 1fr);
-  gap: 10px;
-  margin-bottom: 4px;
+  gap: 8px 8px;
+  margin-bottom: 2px;
 }
 .field-scripture { grid-column: span 2; }
 .field-label-row { display: flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; }
 .field-opt { font-weight: 500; color: var(--faint); }
 .auto-hint { font-size: 10px; font-weight: 700; line-height: 1.5; letter-spacing: 0; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 1px 6px; white-space: nowrap; }
 .auto-hint[hidden] { display: none; }
-.time-control { padding: 0 8px; font-variant-numeric: tabular-nums; }
+.time-field { position: relative; display: flex; align-items: center; min-width: 0; width: 100%; }
+.time-control { width: 100%; padding: 0 8px; font-variant-numeric: tabular-nums; }
+.time-placeholder {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  max-width: calc(100% - 14px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--faint);
+  pointer-events: none;
+}
+.time-field.has-value .time-placeholder,
+.time-field:focus-within .time-placeholder { display: none; }
+/* 값이 없을 때 브라우저 기본 '--:--' 표시는 숨기고 '시간 미지정' 안내만 보이게 */
+.time-field:not(.has-value):not(:focus-within) .time-control::-webkit-datetime-edit { color: transparent; }
 .time-control::-webkit-calendar-picker-indicator { opacity: .55; cursor: pointer; }
 [data-theme="dark"] .time-control::-webkit-calendar-picker-indicator { filter: invert(1) brightness(1.3); opacity: .6; }
-.field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .field-label {
   font-size: 11px;
+  line-height: 1.3;
   font-weight: 600;
   letter-spacing: .03em;
   color: var(--muted);
@@ -1010,7 +1057,7 @@ kbd {
 }
 .field-control {
   width: 100%;
-  height: 38px;
+  height: 34px;
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface);
@@ -1037,7 +1084,7 @@ select.field-control {
   position: relative;
   display: flex;
   align-items: center;
-  height: 38px;
+  height: 34px;
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface);
@@ -1100,19 +1147,20 @@ select.field-control {
 
 .detect-bar {
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin: 13px 0 4px;
-  padding: 9px 12px;
-  border-radius: 13px;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 2px;
+  padding: 5px 8px 5px 10px;
+  border-radius: 12px;
   border: 1px solid var(--border);
   background: color-mix(in srgb, var(--surface-2) 66%, transparent);
+  min-width: 0;
 }
 .detect-label {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding-top: 5px;
+  padding-top: 0;
   font-size: 11.5px;
   font-weight: 700;
   color: var(--muted);
@@ -1132,13 +1180,57 @@ select.field-control {
   70% { box-shadow: 0 0 0 6px transparent; }
   100% { box-shadow: 0 0 0 0 transparent; }
 }
-.detect-pills { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
-.detect-empty { font-size: 12.5px; color: var(--faint); padding-top: 4px; line-height: 1.5; }
+.detect-pills {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding: 2px 1px;
+}
+.detect-pills::-webkit-scrollbar { display: none; }
+.detect-pills.expanded { flex-wrap: wrap; overflow: visible; }
+.detect-pills .ref-pill { flex: none; white-space: nowrap; }
+.detect-empty {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--faint);
+  line-height: 1.5;
+}
+/* 칩 펼치기/접기 — 1줄 스크롤을 유지하면서 필요할 때만 여러 줄로 펼침 */
+.chip-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 29px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: -.01em;
+  white-space: nowrap;
+}
+.chip-toggle:hover { border-color: var(--border-strong); color: var(--text); }
+.chip-toggle .chip-count { font-variant-numeric: tabular-nums; color: var(--accent); }
 
 .note-body {
   flex: 1 0 auto;
   width: 100%;
-  min-height: 320px;
+  min-width: 0;
+  min-height: 360px;
   border: none;
   outline: none;
   resize: none;
@@ -1146,11 +1238,12 @@ select.field-control {
   background: transparent;
   color: var(--text);
   font-family: var(--font-ui);
-  font-size: 15.5px;
+  font-size: 16px;
   line-height: 1.95;
   letter-spacing: -.003em;
-  padding: 16px 2px 26px;
+  padding: 14px 4px 140px 2px;
   border-radius: 8px;
+  caret-color: var(--accent);
 }
 .note-body::placeholder { color: var(--faint); }
 .note-body:focus-visible, .note-body.kb-focus { outline: 2px solid var(--accent); outline-offset: -2px; box-shadow: var(--ring); }
@@ -1161,18 +1254,24 @@ select.field-control {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 9px 8px 0 4px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 7px 8px 0 4px;
   border-top: 1px solid var(--border);
   font-size: 12px;
   color: var(--faint);
 }
 .note-foot .hint { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
 @container (max-width: 400px) {
-  .meta-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .meta-grid { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
   .note-foot .hint { display: none; }
-  .title-input { font-size: 25px; }
-  .detect-bar { flex-direction: column; gap: 6px; }
-  .detect-label { padding-top: 0; }
+  .title-input { font-size: 22px; }
+  .detect-bar { flex-wrap: wrap; row-gap: 4px; }
+  .detect-label { flex: 0 0 100%; }
+  .detect-pills { flex: 1 1 0; }
+}
+@container (max-width: 470px) {
+  .note-foot .hint { display: none; }
 }
 
 /* Divider */
@@ -1202,7 +1301,7 @@ select.field-control {
 body.resizing { cursor: col-resize; user-select: none; }
 body.resizing * { cursor: col-resize !important; }
 
-/* Viewer pane */
+/* Viewer pane — 오른쪽 성경·찬송가·교독문, 자체 세로 스크롤만 허용 */
 .pane-viewer {
   flex: 1 1 0;
   min-width: 0;
@@ -1277,8 +1376,12 @@ body.resizing * { cursor: col-resize !important; }
 .viewer-body {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   overflow-y: auto;
-  padding: 24px 28px 38px;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 22px 26px 40px;
   scroll-behavior: smooth;
 }
 
@@ -2085,7 +2188,7 @@ body.resizing * { cursor: col-resize !important; }
   .nav-item .ic { width: 17px; height: 17px; }
   .nav-count { display: none; }
   .sidebar-foot { margin: 0 0 0 auto; padding: 0; flex-direction: row; }
-  .content { height: auto; flex: 1; min-height: 0; }
+  .content { height: auto; flex: 1; min-height: 0; overflow: hidden; }
   .view-home, .view-library { padding: 26px 18px 76px; }
   .home-header { flex-direction: column; align-items: flex-start; gap: 16px; margin-bottom: 22px; }
   .home-heading h1 { font-size: 32px; }
@@ -2097,23 +2200,16 @@ body.resizing * { cursor: col-resize !important; }
   .note-grid, .lib-grid { grid-template-columns: 1fr; gap: 14px; }
   .note-card { min-height: 0; }
   .note-card.add-card { min-height: 120px; flex-direction: row; }
-  .mobile-switch { display: inline-flex; }
-  .view-editor .split { padding: 8px 10px 78px; }
-  .view-editor .split.flipped { flex-direction: row; }
-  .view-editor .divider { display: none; }
-  .view-editor .pane-note { flex: 1 1 100%; width: 100%; }
-  .view-editor .pane-viewer { flex: 1 1 100%; border-radius: 18px; }
-  .view-editor[data-mobile="note"] .pane-viewer { display: none; }
-  .view-editor[data-mobile="viewer"] .pane-note { display: none; }
-  .note-scroll { padding: 2px 4px 70px 2px; }
-  .note-foot { display: none; }
+  /* iPad 가로·세로(768px 이상)는 여전히 좌우 2단 — 분할 여백만 조금 줄임 */
+  .view-editor .split { padding: 10px 12px 12px 14px; }
+  .note-foot .hint { display: none; }
   .editor-topbar { padding: 0 12px; gap: 4px; }
   .btn-back span { display: none; }
   .btn-back { padding: 0 8px; }
   .crumb-title { max-width: 34vw; }
   .save-state { padding-right: 2px; }
   .viewer-body { padding: 18px 18px 30px; }
-  .title-input { font-size: 26px; }
+  .title-input { font-size: 24px; }
   .modal { padding: 22px 18px 18px; border-radius: 20px; }
   .modal.welcome-modal { padding: 22px 18px 20px; }
   .welcome-title { font-size: 25px; }
@@ -2121,10 +2217,28 @@ body.resizing * { cursor: col-resize !important; }
   .welcome-actions .btn-soft { padding: 0 12px; }
 }
 /* ---------- Multi-ref bible panel ---------- */
-.bible-chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 16px; }
-.bible-chip-row .ref-pill { height: 29px; }
+.bible-chips { display: flex; align-items: flex-start; gap: 6px; margin: -4px 0 16px; min-width: 0; }
+.bible-chip-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding: 2px 0;
+}
+.bible-chip-row::-webkit-scrollbar { display: none; }
+.bible-chip-row.expanded { flex-wrap: wrap; overflow: visible; }
+.bible-chip-row .ref-pill { height: 29px; flex: none; white-space: nowrap; }
 .bible-chip-row .ref-pill.all-pill { padding: 0 12px; }
 .bible-chip-row .ref-pill.all-pill:not(.active) { border-style: dashed; }
+.bible-chip-row .ref-pill.current { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.bible-chip-row .ref-pill.current .ic { opacity: .85; }
 .bible-block {
   border-top: 1px solid var(--border);
   padding-top: 18px;
@@ -2190,12 +2304,27 @@ body.resizing * { cursor: col-resize !important; }
   .meta-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .home-heading h1 { font-size: 28px; }
 }
-@media (hover: none) and (pointer: coarse) {
+/* Single-pane (phone): 좁은 화면(760px 미만)에서만 노트/말씀 한 패널씩 전환 — iPad(768px 이상)는 항상 2단 */
+@media (max-width: 760px) {
+  .mobile-switch { display: inline-flex; }
+  .view-editor .split { padding: 8px 10px 78px; }
+  .view-editor .split.flipped { flex-direction: row; }
+  .view-editor .divider { display: none; }
+  .view-editor .pane-note { flex: 1 1 100%; width: 100%; }
+  .view-editor .pane-viewer { flex: 1 1 100%; border-radius: 18px; }
+  .view-editor[data-mobile="note"] .pane-viewer { display: none; }
+  .view-editor[data-mobile="viewer"] .pane-note { display: none; }
+  .note-scroll { padding: 2px 4px 70px 2px; }
+  .note-foot { display: none; }
+}
+/* 터치 기기·태블릿 폭 — 입력칸 글자를 16px 이상으로 두어 iOS Safari 자동 확대(화면이 옆으로 밀림) 방지 */
+@media (hover: none), (pointer: coarse), (max-width: 1100px) {
   .field-control, .date-field, .search-box input, .lookup-field input, .quick-field input, .note-body {
     font-size: 16px;
   }
   .note-body { line-height: 1.9; }
-  .title-input { font-size: 26px; }
+  .title-input { font-size: 24px; }
+  select.field-control { padding-right: 24px; background-position: right 7px center; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }

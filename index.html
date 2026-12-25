@@ -198,7 +198,7 @@
             <div class="note-scroll" id="noteScroll">
               <div class="title-field">
                 <label class="field-label title-label" for="noteTitle">설교 제목</label>
-                <input class="title-input" id="noteTitle" type="text" placeholder="예: 야긴과 보아스 — 두 기둥의 이름" autocomplete="off" aria-label="설교 제목">
+                <input class="title-input" id="noteTitle" type="text" placeholder="예: 야긴과 보아스 — 두 기둥의 이름" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-label="설교 제목">
               </div>
               <div class="meta-grid">
                 <label class="field">
@@ -210,7 +210,10 @@
                 </label>
                 <label class="field">
                   <span class="field-label">시간 <span class="field-opt">선택</span></span>
-                  <input class="field-control time-control" id="noteTime" type="time" aria-label="예배 시간" autocomplete="off">
+                  <span class="time-field" id="noteTimeField">
+                    <input class="field-control time-control" id="noteTime" type="time" aria-label="예배 시간" autocomplete="off">
+                    <span class="time-placeholder" id="noteTimePlaceholder" aria-hidden="true">시간 미지정</span>
+                  </span>
                 </label>
                 <label class="field">
                   <span class="field-label field-label-row">예배 구분 <span class="auto-hint" id="serviceAutoHint" hidden>날짜·시간으로 자동 선택</span></span>
@@ -231,28 +234,29 @@
                 </label>
                 <label class="field">
                   <span class="field-label">설교자</span>
-                  <input class="field-control" id="notePreacher" type="text" placeholder="예: 김은혜 목사">
+                  <input class="field-control" id="notePreacher" type="text" placeholder="예: 김은혜 목사" autocomplete="off" autocorrect="off" spellcheck="false">
                 </label>
                 <label class="field field-scripture">
                   <span class="field-label">본문 말씀</span>
-                  <input class="field-control" id="noteScripture" type="text" placeholder="예: 대하 3:17">
+                  <input class="field-control" id="noteScripture" type="text" placeholder="예: 대하 3:17" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
                 </label>
                 <label class="field">
                   <span class="field-label">찬송가</span>
-                  <input class="field-control" id="noteHymns" type="text" placeholder="예: 310, 288">
+                  <input class="field-control" id="noteHymns" type="text" placeholder="예: 310, 288" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
                 </label>
                 <label class="field">
                   <span class="field-label">교독문</span>
-                  <input class="field-control" id="noteReadings" type="text" placeholder="예: 13" title="새찬송가 부록 표준 번호 (예: 13 시편 23편)">
+                  <input class="field-control" id="noteReadings" type="text" placeholder="예: 13" title="새찬송가 부록 표준 번호 (예: 13 시편 23편)" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
                 </label>
               </div>
 
               <div class="detect-bar">
                 <div class="detect-label"><span class="pulse-dot"></span>감지된 말씀</div>
                 <div class="detect-pills" id="detectPills" aria-live="polite"></div>
+                <button type="button" class="chip-toggle" id="detectToggle" data-action="toggle-chip-wrap" data-where="detect" aria-expanded="false" hidden></button>
               </div>
 
-              <textarea class="note-body" id="noteBody" placeholder="오늘의 설교를 자유롭게 적어 보세요.&#10;성경 구절을 적으면(예: 요3:16, 대하 3:17, 시 23:1-6) 곁의 말씀 창에 바로 나타납니다.&#10;본문 안 Tab은 2칸 들여쓰기 · Shift+Tab은 내어쓰기 · Esc는 다음 칸" spellcheck="false" aria-label="설교 노트 본문"></textarea>
+              <textarea class="note-body" id="noteBody" placeholder="오늘의 설교를 자유롭게 적어 보세요.&#10;성경 구절을 적으면(예: 요3:16, 대하 3:17, 시 23:1-6) 곁의 말씀 창에 바로 나타납니다.&#10;본문 안 Tab은 2칸 들여쓰기 · Shift+Tab은 내어쓰기 · Esc는 다음 칸" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter" aria-label="설교 노트 본문"></textarea>
             </div>
             <footer class="note-foot">
               <span id="wordCount">0자</span>
