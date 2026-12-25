@@ -196,7 +196,10 @@
         <div class="split" id="split">
           <section class="pane pane-note" id="paneNote" aria-label="설교노트 작성">
             <div class="note-scroll" id="noteScroll">
-              <input class="title-input" id="noteTitle" type="text" placeholder="설교 제목" autocomplete="off" aria-label="설교 제목">
+              <div class="title-field">
+                <label class="field-label title-label" for="noteTitle">설교 제목</label>
+                <input class="title-input" id="noteTitle" type="text" placeholder="예: 야긴과 보아스 — 두 기둥의 이름" autocomplete="off" aria-label="설교 제목">
+              </div>
               <div class="meta-grid">
                 <label class="field">
                   <span class="field-label">날짜</span>
@@ -206,12 +209,23 @@
                   </span>
                 </label>
                 <label class="field">
-                  <span class="field-label">예배 구분</span>
+                  <span class="field-label">시간 <span class="field-opt">선택</span></span>
+                  <input class="field-control time-control" id="noteTime" type="time" aria-label="예배 시간" autocomplete="off">
+                </label>
+                <label class="field">
+                  <span class="field-label field-label-row">예배 구분 <span class="auto-hint" id="serviceAutoHint" hidden>날짜·시간으로 자동 선택</span></span>
                   <select class="field-control" id="noteService">
-                    <option value="주일낮">주일낮</option>
-                    <option value="주일오후">주일오후</option>
-                    <option value="수요">수요</option>
-                    <option value="새벽">새벽</option>
+                    <option value="주일 1부">주일 1부</option>
+                    <option value="주일 2부">주일 2부</option>
+                    <option value="주일 오후">주일 오후</option>
+                    <option value="주일예배">주일예배</option>
+                    <option value="새벽예배">새벽예배</option>
+                    <option value="수요예배">수요예배</option>
+                    <option value="목요예배">목요예배</option>
+                    <option value="금요예배">금요예배</option>
+                    <option value="성탄예배">성탄예배</option>
+                    <option value="새해예배">새해예배</option>
+                    <option value="특별예배">특별예배</option>
                     <option value="기타">기타</option>
                   </select>
                 </label>
@@ -219,7 +233,7 @@
                   <span class="field-label">설교자</span>
                   <input class="field-control" id="notePreacher" type="text" placeholder="예: 김은혜 목사">
                 </label>
-                <label class="field">
+                <label class="field field-scripture">
                   <span class="field-label">본문 말씀</span>
                   <input class="field-control" id="noteScripture" type="text" placeholder="예: 대하 3:17">
                 </label>
@@ -229,7 +243,7 @@
                 </label>
                 <label class="field">
                   <span class="field-label">교독문</span>
-                  <input class="field-control" id="noteReadings" type="text" placeholder="예: 15">
+                  <input class="field-control" id="noteReadings" type="text" placeholder="예: 13" title="새찬송가 부록 표준 번호 (예: 13 시편 23편)">
                 </label>
               </div>
 
@@ -238,11 +252,11 @@
                 <div class="detect-pills" id="detectPills" aria-live="polite"></div>
               </div>
 
-              <textarea class="note-body" id="noteBody" placeholder="오늘의 설교를 자유롭게 적어 보세요.&#10;성경 구절을 적으면(예: 요3:16, 대하 3:17, 시 23:1-6) 곁의 말씀 창에 바로 나타납니다." spellcheck="false" aria-label="설교 노트 본문"></textarea>
+              <textarea class="note-body" id="noteBody" placeholder="오늘의 설교를 자유롭게 적어 보세요.&#10;성경 구절을 적으면(예: 요3:16, 대하 3:17, 시 23:1-6) 곁의 말씀 창에 바로 나타납니다.&#10;본문 안 Tab은 2칸 들여쓰기 · Shift+Tab은 내어쓰기 · Esc는 다음 칸" spellcheck="false" aria-label="설교 노트 본문"></textarea>
             </div>
             <footer class="note-foot">
               <span id="wordCount">0자</span>
-              <span class="hint"><kbd>⌘</kbd><kbd>K</kbd> 말씀 빠른 이동 · 자동 저장</span>
+              <span class="hint" title="Tab: 다음 칸 · Shift+Tab: 이전 칸 · 본문 안 Tab: 들여쓰기 · Esc: 다음 칸"><kbd>Tab</kbd> 다음 칸 · <kbd>⌘</kbd><kbd>K</kbd> 말씀 빠른 이동 · 자동 저장</span>
             </footer>
           </section>
 

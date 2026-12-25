@@ -14,7 +14,8 @@
     readings: 'bmn.readings.v1',
     prefs: 'bmn.prefs.v1'
   };
-  const SERVICES = ['주일낮', '주일오후', '수요', '새벽', '기타'];
+  const SERVICES = ['주일 1부', '주일 2부', '주일 오후', '주일예배', '새벽예배', '수요예배', '목요예배', '금요예배', '성탄예배', '새해예배', '특별예배', '기타'];
+  const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
   const VERSE_SIZES = [17, 19, 21, 23, 26];
   const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -140,6 +141,16 @@
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
     if (!m) return iso || '날짜 선택';
     return m[1] + '년 ' + Number(m[2]) + '월 ' + Number(m[3]) + '일';
+  }
+
+  /* 예배 구분 목록 — 기본 목록 + 예전 노트에 저장된 값(주일낮·주일오후·수요·새벽 등)을 동적으로 덧붙임 */
+  function allServiceNames() {
+    const extras = [];
+    (Array.isArray(state.notes) ? state.notes : []).forEach(n => {
+      const s = n && n.service != null ? String(n.service).trim() : '';
+      if (s && !SERVICES.includes(s) && !extras.includes(s)) extras.push(s);
+    });
+    return SERVICES.concat(extras);
   }
 
   function parseNumList(v) {
@@ -315,7 +326,7 @@
       navCountNotes: $('#navCountNotes'), navCountHymns: $('#navCountHymns'), navCountReadings: $('#navCountReadings'),
       crumbTitle: $('#crumbTitle'), saveState: $('#saveState'),
       split: $('#split'), divider: $('#divider'), noteScroll: $('#noteScroll'),
-      noteTitle: $('#noteTitle'), noteDate: $('#noteDate'), noteDateDisplay: $('#noteDateDisplay'), noteService: $('#noteService'),
+      noteTitle: $('#noteTitle'), noteDate: $('#noteDate'), noteDateDisplay: $('#noteDateDisplay'), noteTime: $('#noteTime'), noteService: $('#noteService'),
       notePreacher: $('#notePreacher'), noteScripture: $('#noteScripture'),
       noteHymns: $('#noteHymns'), noteReadings: $('#noteReadings'), noteBody: $('#noteBody'),
       detectPills: $('#detectPills'), wordCount: $('#wordCount'),
@@ -938,11 +949,11 @@
         id: 'sample-note-1',
         title: '야긴과 보아스 — 두 기둥의 이름',
         date: '2026-12-20',
-        service: '주일낮',
+        service: '주일예배',
         preacher: '김은혜 목사',
         scripture: '대하 3:17',
         hymns: ['310', '288'],
-        readings: ['5'],
+        readings: ['13'],
         body: '성전 앞에 세워진 두 놋 기둥은 장식이 아니라 증언이었다.\n\n' +
           '대하 3:17 — "그 두 기둥을 외소 앞에 세웠으니 좌편에 하나요 우편에 하나라 우편 것은 야긴이라 칭하고 좌편 것은 보아스라 칭하였더라"\n\n' +
           '1. 야긴 — \'그가 세우시리라\'\n' +
@@ -966,11 +977,11 @@
         id: 'sample-note-2',
         title: '하나님이 먼저 사랑하셨다',
         date: '2026-12-16',
-        service: '수요',
+        service: '수요예배',
         preacher: '박성현 목사',
         scripture: '요 3:16',
         hymns: ['305'],
-        readings: ['22'],
+        readings: ['44'],
         body: '"하나님이 세상을 이처럼 사랑하사 독생자를 주셨으니…" (요3:16)\n\n' +
           '1. 사랑은 반응이 아니라 시작이다\n' +
           '   우리가 먼저 사랑해서가 아니라, 하나님이 먼저 사랑하셨다.\n' +
@@ -1000,8 +1011,34 @@
     };
   }
 
-  /* 교독문 20편 — 개역한글(1961) 시편 원문을 데이터에서 그대로 읽어 인도자/회중 교독 형식으로 구성 */
+  /* 교독문 — 새찬송가 부록 표준 번호(1~137) 기준으로 매핑.
+     모든 본문은 개역한글(1961) data/bible_krv.json 원문만 그대로 읽어 인도자/회중 교독 형식으로 구성.
+     901·902는 표준 1~137에 정확히 대응하는 번호가 없는 본문(시편 42편, 이사야 9:2-7)을 위한 충돌 없는 보조 번호. */
   const READING_SEED = [
+    { n: '1', ch: 1, title: '시편 1편 — 복 있는 사람' },
+    { n: '5', ch: 8, title: '시편 8편 — 주의 이름이 온 땅에 어찌 그리 아름다운지요' },
+    { n: '10', ch: 16, title: '시편 16편 — 하나님이여 나를 보호하소서' },
+    { n: '12', ch: 19, title: '시편 19편 — 하늘이 하나님의 영광을 선포하고' },
+    { n: '13', ch: 23, title: '시편 23편 — 여호와는 나의 목자시니' },
+    { n: '14', ch: 24, title: '시편 24편 — 땅과 거기 충만한 것이' },
+    { n: '15', ch: 27, title: '시편 27편 — 여호와는 나의 빛이요' },
+    { n: '21', ch: 34, title: '시편 34편 — 내가 여호와를 항상 송축함이여' },
+    { n: '24', ch: 46, title: '시편 46편 — 하나님은 우리의 피난처시요' },
+    { n: '30', ch: 67, title: '시편 67편 — 하나님은 우리를 긍휼히 여기사' },
+    { n: '35', ch: 84, title: '시편 84편 — 만군의 여호와여 주의 장막이' },
+    { n: '37', ch: 91, title: '시편 91편 — 지존자의 은밀한 곳에 거하는 자' },
+    { n: '39', ch: 95, title: '시편 95편 — 오라 우리가 여호와께 노래하며' },
+    { n: '44', ch: 100, title: '시편 100편 — 온 땅이여 여호와께 즐거이 부를찌어다' },
+    { n: '45', ch: 103, title: '시편 103편 — 내 영혼아 여호와를 송축하라' },
+    { n: '53', ch: 121, title: '시편 121편 — 내가 산을 향하여 눈을 들리라' },
+    { n: '57', ch: 130, title: '시편 130편 — 여호와여 내가 깊은데서' },
+    { n: '59', ch: 136, title: '시편 136편 (1~9, 25~26절) — 여호와께 감사하라', verses: [1, 2, 3, 4, 5, 6, 7, 8, 9, 25, 26], refrain: true },
+    { n: '66', ch: 150, title: '시편 150편 — 할렐루야 그 성소에서 하나님을 찬양하며' },
+    { n: '901', ch: 42, supplement: true, title: '시편 42편 (보조) — 사슴이 시냇물을 찾기에 갈급함 같이' },
+    { n: '902', book: '이사야', ch: 9, verses: [2, 3, 4, 5, 6, 7], supplement: true, title: '성탄절 (보조 902) — 이사야 9:2-7 · 큰 빛을 보고' }
+  ];
+  /* 이전 배포본(v3)의 번호 1~21 — 기존 사용자 데이터를 표준 번호로 안전 이관하기 위한 지문 */
+  const LEGACY_READING_SEED = [
     { n: '1', ch: 1, title: '시편 1편 — 복 있는 사람' },
     { n: '2', ch: 8, title: '시편 8편 — 주의 이름이 온 땅에 어찌 그리 아름다운지요' },
     { n: '3', ch: 16, title: '시편 16편 — 하나님이여 나를 보호하소서' },
@@ -1024,9 +1061,15 @@
     { n: '20', ch: 150, title: '시편 150편 — 할렐루야 그 성소에서 하나님을 찬양하며' },
     { n: '21', book: '이사야', ch: 9, verses: [2, 3, 4, 5, 6, 7], title: '성탄절 — 이사야 9:2-7 · 큰 빛을 보고' }
   ];
+  /* 이전 번호 → 새찬송가 부록 표준 번호 */
+  const LEGACY_READING_MAP = {
+    '1': '1', '2': '5', '3': '10', '4': '12', '5': '13', '6': '14', '7': '15', '8': '21',
+    '9': '901', '10': '24', '11': '30', '12': '35', '13': '37', '14': '39', '15': '44',
+    '16': '45', '17': '53', '18': '57', '19': '59', '20': '66', '21': '902'
+  };
   const READING_SOURCE = '출처: 개역한글(1961)';
 
-  function buildSampleReadings() {
+  function buildReadingsFromSeed(seedList) {
     const out = {};
     const now = Date.now();
     const bookCache = {};
@@ -1036,7 +1079,7 @@
       }
       return bookCache[name];
     };
-    READING_SEED.forEach(seed => {
+    seedList.forEach(seed => {
       const lines = [];
       let book = seed.book ? getBook(seed.book) : getBook('시편');
       if (!seed.book && !book) { try { book = state.bible.books[18]; } catch (e) { book = null; } }
@@ -1061,40 +1104,105 @@
         });
       }
       if (lines.length) lines.push(READING_SOURCE);
-      out[seed.n] = { number: seed.n, title: seed.title, example: false, updatedAt: now, text: lines.join('\n') };
+      const rec = { number: seed.n, title: seed.title, example: false, updatedAt: now, text: lines.join('\n') };
+      if (seed.supplement) rec.supplement = true;
+      out[seed.n] = rec;
     });
     return out;
   }
 
-  /* 기존 사용자에게도 새 교독문 20편이 보이도록 — 없는 번호만 추가하고, 사용자가 고친 항목·노트는 덮어쓰지 않는다 */
-  function mergeSeedReadings() {
+  function buildSampleReadings() { return buildReadingsFromSeed(READING_SEED); }
+  function buildLegacyReadings() { return buildReadingsFromSeed(LEGACY_READING_SEED); }
+
+  /* 이전 번호(1~21) → 표준 번호 이관 (prefs.seedReadingsV3 1회 실행).
+     - 자동으로 들어 있던 교독문만 옮긴다: example:true 이거나, 예전 시드와 제목·본문이 글자 그대로 같은 항목.
+     - 사용자가 고쳤거나 새로 만든 항목(내용이 다르거나 example:false로 바꿔 저장한 항목)은 번호·본문 모두 그대로 둔다.
+     - 대상 번호에 사용자 항목이 이미 있으면 덮어쓰지 않고, 옮기지 못한 옛 항목도 지우지 않는다.
+     - 옮긴 번호를 가리키던 설교노트 readings도 새 번호로 바꾸고, 비어 있는 표준 번호에는 새 시드를 채운다. */
+  function migrateSeedReadingsV3() {
+    if (!state.readings || typeof state.readings !== 'object' || Array.isArray(state.readings)) state.readings = {};
+    const readings = state.readings;
+    const legacy = buildLegacyReadings();
     const seed = buildSampleReadings();
     let changed = false;
-    const legacy = state.readings['15'];
-    let keepLegacy15 = false;
-    if (legacy && legacy.example === true && (!legacy.title || legacy.title === '시편 23편')) {
-      // 자동 시드된 예시 15번(시편 23편)은 새 5번(시편 23편)으로 합치고, 15번을 쓰던 노트는 5번으로 옮긴다
-      delete state.readings['15'];
+    let notesChanged = false;
+    const movedMap = {};
+
+    // 0) 아주 예전(v2) 자동 예시 15번(시편 23편, example:true)은 표준 13번(시편 23편)으로 합친다
+    const v2Legacy = readings['15'];
+    if (v2Legacy && v2Legacy.example === true && (!v2Legacy.title || v2Legacy.title === '시편 23편')) {
+      delete readings['15'];
       changed = true;
-      let notesChanged = false;
+      movedMap['15'] = '13';
       (Array.isArray(state.notes) ? state.notes : []).forEach(n => {
         if (!n) return;
         const list = Array.isArray(n.readings) ? n.readings.map(String) : parseNumList(n.readings);
-        if (list.includes('15')) {
-          n.readings = Array.from(new Set(list.map(x => x === '15' ? '5' : x)));
-          notesChanged = true;
-        }
+        if (list.includes('15')) { n.readings = Array.from(new Set(list.map(x => x === '15' ? '13' : x))); notesChanged = true; }
       });
-      if (notesChanged) saveJSON(K.notes, state.notes);
-    } else if (legacy) {
-      keepLegacy15 = true;
     }
-    Object.keys(seed).forEach(id => {
-      if (keepLegacy15 && id === '5') return; // 사용자가 남긴 15번(시편 23편)과 중복되지 않게
-      if (!state.readings[id]) { state.readings[id] = seed[id]; changed = true; }
+
+    // 1) 이전 1~21번 분류: 자동 시드(옮김) / 사용자 항목(보존)
+    const moves = {};
+    const keepLegacy = {};
+    Object.keys(legacy).forEach(oldN => {
+      const r = readings[oldN];
+      if (!r) return;
+      const newN = LEGACY_READING_MAP[oldN];
+      if (!newN) return;
+      const lg = legacy[oldN];
+      const auto = r.example === true || (String(r.title || '') === lg.title && String(r.text || '') === lg.text);
+      if (!auto) { keepLegacy[oldN] = true; return; }
+      if (newN !== oldN) moves[oldN] = newN;
     });
-    if (changed) saveJSON(K.readings, state.readings);
-    return changed;
+
+    // 2) 이동 불가 판별(대상 번호에 사용자 항목이 있거나, 그 번호의 옛 자동 항목이 못 떠나는 경우)
+    const blocked = new Set();
+    let loop = true;
+    while (loop) {
+      loop = false;
+      Object.keys(moves).forEach(oldN => {
+        if (blocked.has(oldN)) return;
+        const newN = moves[oldN];
+        const occ = readings[newN];
+        if (occ && (moves[newN] === undefined || blocked.has(newN))) { blocked.add(oldN); loop = true; }
+      });
+    }
+
+    // 3) 옮길 자동 항목을 먼저 모두 빼낸 뒤 대상 번호에 놓는다(사슬 이동 안전)
+    const moving = {};
+    Object.keys(moves).forEach(oldN => {
+      if (blocked.has(oldN)) return;
+      moving[oldN] = readings[oldN];
+      delete readings[oldN];
+      changed = true;
+    });
+    Object.keys(moving).forEach(oldN => {
+      const newN = moves[oldN];
+      const rec = moving[oldN];
+      rec.number = newN;
+      readings[newN] = rec;
+      movedMap[oldN] = newN;
+      changed = true;
+    });
+
+    // 4) 옮겨진 번호를 가리키던 노트 readings 이관 (사용자가 고친 옛 항목은 그대로)
+    (Array.isArray(state.notes) ? state.notes : []).forEach(n => {
+      if (!n) return;
+      const list = Array.isArray(n.readings) ? n.readings.map(String) : parseNumList(n.readings);
+      if (!list.length) return;
+      let touched = false;
+      const mapped = list.map(x => { if (movedMap[x] !== undefined) { touched = true; return movedMap[x]; } return x; });
+      if (touched) { n.readings = Array.from(new Set(mapped)); notesChanged = true; }
+    });
+
+    // 5) 비어 있는 표준 번호에 새 시드 채우기(사용자 항목이 있는 번호는 건너뜀)
+    Object.keys(seed).forEach(id => {
+      if (!readings[id]) { readings[id] = seed[id]; changed = true; }
+    });
+
+    if (notesChanged) saveJSON(K.notes, state.notes);
+    if (changed) saveJSON(K.readings, readings);
+    return changed || notesChanged;
   }
 
   function normalizeNote(n) {
@@ -1102,7 +1210,9 @@
       id: String(n.id),
       title: typeof n.title === 'string' ? n.title : '',
       date: /^\d{4}-\d{2}-\d{2}$/.test(String(n.date || '')) ? n.date : todayISO(),
-      service: SERVICES.includes(n.service) ? n.service : '기타',
+      time: TIME_RE.test(String(n.time || '')) ? String(n.time) : '',
+      service: (typeof n.service === 'string' && n.service.trim()) ? n.service.trim() : '기타',
+      serviceManual: !!n.serviceManual,
       preacher: typeof n.preacher === 'string' ? n.preacher : '',
       scripture: typeof n.scripture === 'string' ? n.scripture : '',
       hymns: Array.isArray(n.hymns) ? parseNumList(n.hymns.join(' ')) : parseNumList(n.hymns),
@@ -1122,7 +1232,7 @@
 
   function seedIfNeeded() {
     let changed = false;
-    if (!Array.isArray(state.notes)) { state.notes = buildSampleNotes(); saveJSON(K.notes, state.notes); changed = true; }
+    if (!Array.isArray(state.notes)) { state.notes = buildSampleNotes().map(normalizeNote); saveJSON(K.notes, state.notes); changed = true; }
     if (!state.hymns || typeof state.hymns !== 'object') { state.hymns = buildSampleHymns(); saveJSON(K.hymns, state.hymns); changed = true; }
     let readingsSeededNow = false;
     if (!state.readings || typeof state.readings !== 'object' || Array.isArray(state.readings)) {
@@ -1130,9 +1240,9 @@
       saveJSON(K.readings, state.readings);
       changed = true; readingsSeededNow = true;
     }
-    if (!state.prefs.seedReadingsV2) {
-      if (!readingsSeededNow && mergeSeedReadings()) changed = true;
-      state.prefs.seedReadingsV2 = true; savePrefs();
+    if (!state.prefs.seedReadingsV3) {
+      if (!readingsSeededNow && migrateSeedReadingsV3()) changed = true;
+      state.prefs.seedReadingsV3 = true; savePrefs();
     }
     sanitizeState();
     return changed;
@@ -1388,10 +1498,12 @@
 
   function renderHome() {
     if (!state.notes) return;
+    const serviceNames = allServiceNames();
     const counts = { '전체': state.notes.length };
-    SERVICES.forEach(s => { counts[s] = state.notes.filter(n => n.service === s).length; });
-    const curFilter = state.prefs.homeFilter || '전체';
-    els.filterPills.innerHTML = ['전체'].concat(SERVICES).map(s =>
+    serviceNames.forEach(s => { counts[s] = state.notes.filter(n => n.service === s).length; });
+    let curFilter = state.prefs.homeFilter || '전체';
+    if (curFilter !== '전체' && !serviceNames.includes(curFilter)) curFilter = '전체';
+    els.filterPills.innerHTML = ['전체'].concat(serviceNames).map(s =>
       '<button class="filter-pill' + (curFilter === s ? ' active' : '') + '" data-action="filter" data-service="' + esc(s) + '" role="tab" aria-selected="' + (curFilter === s) + '">' + esc(s) + '<span class="count">' + counts[s] + '</span></button>'
     ).join('');
 
@@ -1486,13 +1598,18 @@
   function newNote() {
     flushSave();
     const now = Date.now();
+    const d = new Date();
+    const nowTime = pad(d.getHours()) + ':' + pad(d.getMinutes());
+    const dateStr = todayISO();
     const note = {
-      id: uid(), title: '', date: todayISO(), service: '주일낮', preacher: '', scripture: '',
-      hymns: [], readings: [], body: '', createdAt: now, updatedAt: now
+      id: uid(), title: '', date: dateStr, time: '',
+      service: suggestServiceFromDateTime(dateStr, nowTime) || '주일예배', serviceManual: false,
+      preacher: '', scripture: '', hymns: [], readings: [], body: '', createdAt: now, updatedAt: now
     };
     state.notes.push(note);
     saveJSON(K.notes, state.notes);
     openNote(note.id, { focusTitle: true });
+    if (note.service !== '주일예배') showToast('날짜·시간에 맞춰 예배 구분을 ' + note.service + '로 선택했어요');
   }
 
   function openNote(id, opts) {
@@ -1530,14 +1647,72 @@
     renderDetectBar();
     renderViewer(true);
     if (els.noteScroll) els.noteScroll.scrollTop = 0;
-    if (opts.focusTitle) requestAnimationFrame(() => { try { els.noteTitle.focus(); } catch (e) {} });
+    if (opts.focusTitle) requestAnimationFrame(() => { focusNoteField('noteTitle'); });
+  }
+
+  function fillServiceOptions(selected) {
+    if (!els.noteService) return;
+    const names = allServiceNames();
+    if (selected && !names.includes(selected)) names.push(selected);
+    els.noteService.innerHTML = names.map(s => '<option value="' + esc(s) + '">' + esc(s) + '</option>').join('');
+    els.noteService.value = selected && names.includes(selected) ? selected : '기타';
+  }
+
+  /* 날짜·시간으로 예배 구분 추론 (특수일 우선 → 시간대 → 요일) */
+  function suggestServiceFromDateTime(dateStr, timeStr) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || ''));
+    if (!m) return '';
+    const y = Number(m[1]), mo = Number(m[2]), da = Number(m[3]);
+    if (mo === 12 && da === 25) return '성탄예배';
+    if (mo === 1 && da === 1) return '새해예배';
+    const tm = /^(\d{1,2}):(\d{2})/.exec(String(timeStr || ''));
+    if (!tm) return '';
+    const mins = Number(tm[1]) * 60 + Number(tm[2]);
+    const dow = new Date(y, mo - 1, da).getDay();
+    if (mins >= 270 && mins <= 450) return '새벽예배'; // 04:30 ~ 07:30
+    if (dow === 0) {
+      if (mins >= 451 && mins <= 629) return '주일 1부';   // 07:31 ~ 10:29
+      if (mins >= 630 && mins <= 779) return '주일 2부';   // 10:30 ~ 12:59
+      if (mins >= 780 && mins <= 1079) return '주일 오후'; // 13:00 ~ 17:59
+      return '주일예배';
+    }
+    if (dow === 3) return '수요예배';
+    if (dow === 4) return '목요예배';
+    if (dow === 5) return '금요예배';
+    return '특별예배';
+  }
+
+  function updateServiceAutoHint(note) {
+    const hint = document.getElementById('serviceAutoHint');
+    if (!hint) return;
+    const show = !!(note && !note.serviceManual && note.date && suggestServiceFromDateTime(note.date, note.time));
+    hint.hidden = !show;
+    if (show) { hint.textContent = '자동 선택'; hint.title = '날짜·시간으로 예배 구분을 자동 선택했습니다 (예배 구분을 직접 고르면 더 이상 바뀌지 않아요)'; }
+  }
+
+  /* 날짜·시간 변경 시 — 사용자가 직접 고른 적 없는 노트(serviceManual:false)만 자동 반영 */
+  function applyAutoService(announce) {
+    const note = curNote();
+    if (!note || note.serviceManual) { updateServiceAutoHint(note); return false; }
+    const guess = suggestServiceFromDateTime(note.date, note.time);
+    updateServiceAutoHint(note);
+    if (!guess) return false;
+    if (note.service !== guess) {
+      note.service = guess;
+      if (els.noteService) { fillServiceOptions(guess); els.noteService.value = guess; }
+      if (announce) showToast('날짜·시간에 맞춰 예배 구분을 ' + guess + '로 선택했어요');
+      return true;
+    }
+    return false;
   }
 
   function fillEditorFields(note) {
     els.noteTitle.value = note.title || '';
     els.noteDate.value = note.date || todayISO();
     if (els.noteDateDisplay) els.noteDateDisplay.textContent = fmtDateShort(els.noteDate.value);
-    els.noteService.value = SERVICES.includes(note.service) ? note.service : '기타';
+    if (els.noteTime) els.noteTime.value = TIME_RE.test(String(note.time || '')) ? note.time : '';
+    fillServiceOptions(note.service);
+    updateServiceAutoHint(note);
     els.notePreacher.value = note.preacher || '';
     els.noteScripture.value = note.scripture || '';
     els.noteHymns.value = (note.hymns || []).join(', ');
@@ -2089,7 +2264,7 @@
       const rows = r && r.text ? parseReadingLines(r.text).map(x =>
         '<div class="rr-line ' + x.role + '"><span class="rr-role">' + roleNames[x.role] + '</span><p class="rr-text">' + esc(x.text) + '</p></div>'
       ).join('') : '';
-      const subBits = (r && r.example ? '<span class="tag gold">예시</span>' : '') + '<span>교독문 ' + esc(num) + '번</span>' + (photos.length ? ' <span class="photo-count-badge">' + icon('camera') + ' 사진 ' + photos.length + '장</span>' : '');
+      const subBits = (r && r.example ? '<span class="tag gold">예시</span>' : '') + (r && r.supplement ? '<span class="tag gold">보조 번호</span>' : '') + '<span>교독문 ' + esc(num) + '번</span>' + (photos.length ? ' <span class="photo-count-badge">' + icon('camera') + ' 사진 ' + photos.length + '장</span>' : '');
       return '<article class="reading-card" data-number="' + esc(num) + '">' +
         '<div class="reading-head">' +
           '<div class="num-badge gold">' + esc(num) + '</div>' +
@@ -2129,7 +2304,7 @@
     let html = '<div class="tab-head"><div><div class="eyebrow">교독문</div><h2 class="pane-title">이 노트의 교독문</h2></div>' +
       '<button class="btn btn-soft btn-sm" data-action="reading-add-open">' + icon('plus') + ' 교독문 추가</button></div>';
     if (state.ui.addingReading) {
-      html += '<div class="add-row"><input id="newReadingInput" class="field-control" inputmode="numeric" maxlength="3" placeholder="교독문 번호 (예: 15)" autocomplete="off" aria-label="추가할 교독문 번호"><button class="btn btn-primary btn-sm" data-action="reading-add-submit">추가</button><button class="btn btn-soft btn-sm" data-action="reading-add-cancel">취소</button></div>';
+      html += '<div class="add-row"><input id="newReadingInput" class="field-control" inputmode="numeric" maxlength="3" placeholder="교독문 번호 (예: 13)" autocomplete="off" aria-label="추가할 교독문 번호"><button class="btn btn-primary btn-sm" data-action="reading-add-submit">추가</button><button class="btn btn-soft btn-sm" data-action="reading-add-cancel">취소</button></div>';
     }
     if (!nums.length) {
       if (!state.ui.addingReading) {
@@ -2268,7 +2443,7 @@
     els.libTitle.textContent = isHymn ? '찬송가 보관함' : '교독문 보관함';
     els.libSub.textContent = isHymn
       ? '예배 때 부른 찬송가 가사와 사진을 직접 모아 두세요. 사진은 이 기기에만 저장됩니다.'
-      : '인도자와 회중이 번갈아 읽는 교독문 본문과 사진을 직접 모아 두세요. 사진은 이 기기에만 저장됩니다.';
+      : '새찬송가 부록 표준 번호(1~137) 기준으로 교독문 본문과 사진을 모아 두세요. 사진은 이 기기에만 저장됩니다.';
     els.libNewBtn.querySelector('span').textContent = isHymn ? '새 찬송가' : '새 교독문';
     $$('.lib-tab').forEach(b => b.classList.toggle('active', b.dataset.kind === kind));
 
@@ -2888,6 +3063,76 @@
     applySplitPrefs();
   }
 
+  /* ------------------------------------------------------------
+     Keyboard focus — Tab 이동 · 본문 들여쓰기 (iPad 외장 키보드 포함)
+  ------------------------------------------------------------ */
+  const NOTE_FIELD_IDS = ['noteTitle', 'noteDate', 'noteTime', 'noteService', 'notePreacher', 'noteScripture', 'noteHymns', 'noteReadings', 'noteBody'];
+  const NOTE_INDENT = '  ';
+  let kbFocusEl = null;
+
+  function clearKbFocus() {
+    if (kbFocusEl) { kbFocusEl.classList.remove('kb-focus'); kbFocusEl = null; }
+  }
+  function focusNoteField(id) {
+    const el = document.getElementById(id);
+    if (!el) return false;
+    clearKbFocus();
+    try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (e2) {} }
+    if (document.activeElement !== el) { try { el.focus(); } catch (e) {} }
+    el.classList.add('kb-focus');
+    kbFocusEl = el;
+    try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { try { el.scrollIntoView(false); } catch (e2) {} }
+    return true;
+  }
+  function noteFormOpen() {
+    return state.view === 'editor' && !els.modalRoot.innerHTML.trim() && !state.lightbox && !state.ui.editingHymn && !state.ui.editingReading && !state.ui.photoMenu;
+  }
+  function syncNoteBodyAfterTab(ta) {
+    try { ta.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) { /* older browsers */ }
+  }
+  /* 설교 본문 textarea: Tab = 2칸 들여쓰기, Shift+Tab = 내어쓰기(내어쓸 들여쓰기가 없으면 이전 칸으로 이동) */
+  function indentNoteBody(outdent) {
+    const ta = els.noteBody;
+    if (!ta) return false;
+    const v = ta.value;
+    const s = ta.selectionStart, e = ta.selectionEnd;
+    if (s == null || e == null) return false;
+    const lineStart = v.lastIndexOf('\n', s - 1) + 1;
+    let lineEnd = v.indexOf('\n', e);
+    if (lineEnd < 0) lineEnd = v.length;
+    const block = v.slice(lineStart, lineEnd);
+    const lines = block.split('\n');
+    if (!outdent) {
+      if (s === e) {
+        ta.value = v.slice(0, s) + NOTE_INDENT + v.slice(e);
+        ta.selectionStart = ta.selectionEnd = s + NOTE_INDENT.length;
+      } else {
+        const next = lines.map(ln => NOTE_INDENT + ln).join('\n');
+        ta.value = v.slice(0, lineStart) + next + v.slice(lineEnd);
+        ta.selectionStart = s + NOTE_INDENT.length;
+        ta.selectionEnd = e + (next.length - block.length);
+      }
+      syncNoteBodyAfterTab(ta);
+      return true;
+    }
+    let removedTotal = 0;
+    const stripped = lines.map(ln => {
+      let rem = 0;
+      if (ln[0] === '\t') rem = 1;
+      else { while (rem < NOTE_INDENT.length && ln[rem] === ' ') rem++; }
+      removedTotal += rem;
+      return ln.slice(rem);
+    });
+    if (!removedTotal) return false;
+    const firstRem = lines[0].length - stripped[0].length;
+    const next = stripped.join('\n');
+    ta.value = v.slice(0, lineStart) + next + v.slice(lineEnd);
+    ta.selectionStart = Math.max(lineStart, s - firstRem);
+    ta.selectionEnd = Math.max(ta.selectionStart, e - removedTotal);
+    syncNoteBodyAfterTab(ta);
+    return true;
+  }
+
   function bindEvents() {
     // --- static inputs ---
     els.homeSearch.addEventListener('input', () => {
@@ -2905,11 +3150,28 @@
       const n = curNote(); if (!n) return;
       n.date = els.noteDate.value || todayISO();
       if (els.noteDateDisplay) els.noteDateDisplay.textContent = fmtDateShort(n.date);
+      applyAutoService(true);
       scheduleSave();
     };
     els.noteDate.addEventListener('change', onDate);
     els.noteDate.addEventListener('input', onDate);
-    els.noteService.addEventListener('change', () => { const n = curNote(); if (!n) return; n.service = els.noteService.value; scheduleSave(); });
+    if (els.noteTime) {
+      const onTime = () => {
+        const n = curNote(); if (!n) return;
+        n.time = TIME_RE.test(els.noteTime.value) ? els.noteTime.value : '';
+        applyAutoService(true);
+        scheduleSave();
+      };
+      els.noteTime.addEventListener('change', onTime);
+      els.noteTime.addEventListener('input', onTime);
+    }
+    els.noteService.addEventListener('change', () => {
+      const n = curNote(); if (!n) return;
+      n.service = els.noteService.value;
+      n.serviceManual = true;
+      updateServiceAutoHint(n);
+      scheduleSave();
+    });
     els.notePreacher.addEventListener('input', () => { const n = curNote(); if (!n) return; n.preacher = els.notePreacher.value; scheduleSave(); });
     els.noteScripture.addEventListener('input', onScriptureInput);
     els.noteHymns.addEventListener('input', onHymnsInput);
@@ -2983,6 +3245,32 @@
     // --- keyboard ---
     document.addEventListener('keydown', e => {
       const t = e.target;
+      // --- Tab: 제목 → 날짜 → 시간 → 예배 구분 → 설교자 → 본문 말씀 → 찬송가 → 교독문 → 설교 본문 ---
+      if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        if (state.view !== 'editor' || !noteFormOpen()) return;
+        const fid = t && t.id ? NOTE_FIELD_IDS.indexOf(t.id) : -1;
+        if (fid < 0) return; // 그 밖의 버튼·링크는 브라우저 기본 순서대로
+        e.preventDefault();
+        if (t === els.noteBody) {
+          if (e.shiftKey) {
+            if (indentNoteBody(true)) return; // 들여쓰기 해제
+            focusNoteField('noteReadings'); // 내어쓸 것이 없으면 이전 칸으로
+          } else {
+            indentNoteBody(false); // 본문 안 Tab은 들여쓰기
+          }
+          return;
+        }
+        const dir = e.shiftKey ? -1 : 1;
+        const nextId = NOTE_FIELD_IDS[(fid + dir + NOTE_FIELD_IDS.length) % NOTE_FIELD_IDS.length];
+        focusNoteField(nextId);
+        return;
+      }
+      // 본문 안 Esc: 다음 칸(맨 처음 제목 칸)으로
+      if (e.key === 'Escape' && t === els.noteBody && state.view === 'editor' && noteFormOpen()) {
+        e.preventDefault();
+        focusNoteField(NOTE_FIELD_IDS[0]);
+        return;
+      }
       if (e.key === 'Escape') {
         if (els.modalRoot.innerHTML.trim()) { e.preventDefault(); closeModal(); return; }
         if (state.lightbox) { e.preventDefault(); closeLightbox(); return; }
@@ -3011,6 +3299,12 @@
       }
     });
 
+    document.addEventListener('focusout', e => {
+      if (e.target && e.target.classList) e.target.classList.remove('kb-focus');
+      if (kbFocusEl === e.target) kbFocusEl = null;
+    });
+    document.addEventListener('pointerdown', () => { clearKbFocus(); }, true);
+
     // --- persist pending edits on leave ---
     window.addEventListener('pagehide', () => { if (state.view === 'editor') flushSave(); });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && state.view === 'editor') flushSave(); });
@@ -3019,11 +3313,47 @@
   /* ------------------------------------------------------------
      Service worker
   ------------------------------------------------------------ */
+  /* 새 버전(서비스 워커)을 받았을 때 — 오래된 캐시본을 잡고 있지 않도록 한 줄 안내 */
+  function showUpdateBanner() {
+    if (document.getElementById('updateBanner')) return;
+    const el = document.createElement('div');
+    el.id = 'updateBanner';
+    el.className = 'update-banner';
+    el.setAttribute('role', 'status');
+    el.innerHTML = '<span class="ub-text">새 버전이 있어요</span>' +
+      '<button type="button" class="ub-btn" id="updateReloadBtn">새로고침</button>' +
+      '<button type="button" class="ub-close" id="updateCloseBtn" aria-label="알림 닫기">' + icon('x') + '</button>';
+    document.body.appendChild(el);
+    const btn = el.querySelector('#updateReloadBtn');
+    const close = el.querySelector('#updateCloseBtn');
+    if (btn) btn.addEventListener('click', () => { btn.disabled = true; btn.textContent = '불러오는 중…'; location.reload(); });
+    if (close) close.addEventListener('click', () => { el.remove(); });
+  }
+
   function registerSW() {
     if (!('serviceWorker' in navigator)) return;
     const okProto = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
     if (!okProto) return;
-    const reg = () => { navigator.serviceWorker.register('./sw.js').catch(() => { /* offline caching unavailable */ }); };
+    const hadController = !!navigator.serviceWorker.controller;
+    let notified = false;
+    const notify = () => { if (notified) return; notified = true; showUpdateBanner(); };
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) notify(); });
+    const reg = () => {
+      navigator.serviceWorker.register('./sw.js').then(registration => {
+        if (registration.waiting) notify();
+        registration.addEventListener('updatefound', () => {
+          const w = registration.installing;
+          if (!w) return;
+          w.addEventListener('statechange', () => {
+            if (w.state === 'installed' && navigator.serviceWorker.controller) notify();
+          });
+        });
+        const check = () => { try { const p = registration.update(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* offline */ } };
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+        window.addEventListener('online', check);
+        setInterval(check, 30 * 60 * 1000);
+      }).catch(() => { /* offline caching unavailable */ });
+    };
     if (document.readyState === 'complete') reg();
     else window.addEventListener('load', reg);
   }
@@ -3033,7 +3363,7 @@
   ------------------------------------------------------------ */
   async function init() {
     cacheEls();
-    if (!SERVICES.includes(state.prefs.homeFilter)) state.prefs.homeFilter = '전체';
+    if (state.prefs.homeFilter !== '전체' && !allServiceNames().includes(state.prefs.homeFilter)) state.prefs.homeFilter = '전체';
     applyTheme();
     els.noteGrid.innerHTML = '<div class="empty-state"><p>말씀을 준비하고 있어요…</p></div>';
 
