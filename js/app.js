@@ -1166,7 +1166,7 @@
         '<div class="scan-right">' +
           '<div class="ocr-status" id="ocrStatus" aria-live="polite"></div>' +
           '<div class="scan-fields">' +
-            '<label class="field scan-num-field"><span class="field-label">' + label + ' 번호 (자동 인식)</span><input class="field-control" id="scanNumber" inputmode="numeric" maxlength="3" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="예: ' + (sc.kind === 'hymn' ? '57' : '13') + '" value="' + esc(sc.number || '') + '"></label>' +
+            '<label class="field scan-num-field"><span class="field-label">번호 (자동 인식)</span><input class="field-control" id="scanNumber" inputmode="numeric" maxlength="3" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="예: ' + (sc.kind === 'hymn' ? '57' : '13') + '" value="' + esc(sc.number || '') + '"></label>' +
             '<label class="field"><span class="field-label">제목</span><input class="field-control" id="scanTitle" type="text" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="' + (sc.kind === 'hymn' ? '찬송가 제목 (선택)' : '제목 (선택)') + '" value=""></label>' +
           '</div>' +
           '<label class="field"><span class="field-label">' + textLabel + ' 미리보기 (확인·수정)</span><textarea class="field-control scan-textarea" id="scanText" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="글자 판독 결과가 여기에 채워집니다. 직접 입력·수정도 돼요."></textarea></label>' +
