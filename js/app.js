@@ -14,10 +14,15 @@
     readings: 'bmn.readings.v1',
     prefs: 'bmn.prefs.v1'
   };
-  const SERVICES = ['주일 1부', '주일 2부', '주일 오후', '주일예배', '새벽예배', '수요예배', '목요예배', '금요예배', '성탄예배', '새해예배', '특별예배', '기타'];
+  const SERVICES = ['주일 1부', '주일 2부', '주일 오후', '주일예배', '새벽예배', '수요예배', '목요예배', '금요예배', '토요예배', '성탄예배', '새해예배', '특별예배', '기타'];
   const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
   const VERSE_SIZES = [17, 19, 21, 23, 26];
   const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
+  // 찬송가(새찬송가 645장) · 교독문(표준 1~137 + 보조 901·902) 번호 범위
+  const HYMN_MAX = 645;
+  const READING_MAX = 902;
+  const SCAN_PREVIEW_MAX = 900;
+  const TESSERACT_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
 
   // 66 books — Korean names, abbreviations and common aliases (개역한글 order)
   const BOOK_META = [
@@ -261,7 +266,7 @@
   /* ------------------------------------------------------------
      State
   ------------------------------------------------------------ */
-  const DEFAULT_PREFS = { theme: 'system', noteRatio: 0.46, flipped: false, verseSize: 2, homeFilter: '전체', lastNoteId: null, ownerName: '', ownerPrompted: false, photoScan: true };
+  const DEFAULT_PREFS = { theme: 'system', noteRatio: 0.46, flipped: false, verseSize: 2, homeFilter: '전체', lastNoteId: null, ownerName: '', ownerPrompted: false, photoScan: true, scanMode: 'strong', scanStrength: 60 };
 
   const state = {
     notes: loadJSON(K.notes, null),
@@ -288,6 +293,13 @@
     toastTimer: null,
     saveTimer: null,
     pullTimers: { hymns: null, readings: null },
+    scan: null,
+    scanDrag: null,
+    scanPreviewTimer: null,
+    scanRunSeq: 0,
+    scanActiveRun: 0,
+    ocr: { loadP: null, workers: {}, workerP: {}, phase: 'text' },
+    libDraft: null,
     ui: {
       tab: 'bible',
       activeRef: null,
@@ -427,9 +439,82 @@
     }
     return canvas;
   }
-  /* 스캔 보정 — 그레이스케일 + 국소 배경 정규화(블록 85% 분위) + 부드러운 S-커브 */
-  function scanPhotoCanvas(source) {
+  /* ------------------------------------------------------------
+     스캔 보정 v6 — 문서 스캐너 느낌 (배경 순백 · 잉크 검정)
+     1) 큰 블록 90% 분위로 조명(배경) 지도 추정 → 그림자·누런 조명 제거
+     2) 작은 블록의 국소 잉크(8%)·종이(92%) 수준으로 대비 정규화
+        → 밝고 띄운(저대비) 사진에서도 글씨가 날아가지 않음
+     3) 모드(진하게/부드럽게) × 진하기(0~100)로 문턱 조절 + 먼지 제거
+  ------------------------------------------------------------ */
+  function scanSmoothstep(a, b, x) {
+    if (b <= a) return x >= b ? 1 : 0;
+    let t = (x - a) / (b - a);
+    if (t < 0) t = 0; else if (t > 1) t = 1;
+    return t * t * (3 - 2 * t);
+  }
+  function scanGridPercentile(lum, cw, ch, B, pct) {
+    const gw = Math.max(1, Math.ceil(cw / B)), gh = Math.max(1, Math.ceil(ch / B));
+    const grid = new Float32Array(gw * gh);
+    const hist = new Uint32Array(256);
+    for (let gy = 0; gy < gh; gy++) {
+      for (let gx = 0; gx < gw; gx++) {
+        hist.fill(0);
+        const x0 = gx * B, x1 = Math.min(cw, x0 + B), y0 = gy * B, y1 = Math.min(ch, y0 + B);
+        let n = 0;
+        for (let y = y0; y < y1; y++) { const row = y * cw; for (let x = x0; x < x1; x++) { hist[lum[row + x] | 0]++; n++; } }
+        let acc = 0, val = 255; const target = Math.max(1, Math.round(n * pct));
+        for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= target) { val = v; break; } }
+        grid[gy * gw + gx] = val;
+      }
+    }
+    return { grid: grid, gw: gw, gh: gh };
+  }
+  function scanBoxSmooth(grid, gw, gh, passes) {
+    let src = grid;
+    for (let p = 0; p < passes; p++) {
+      const dst = new Float32Array(gw * gh);
+      for (let gy = 0; gy < gh; gy++) {
+        for (let gx = 0; gx < gw; gx++) {
+          let s = 0, n = 0;
+          for (let dy = -1; dy <= 1; dy++) {
+            const yy = gy + dy; if (yy < 0 || yy >= gh) continue;
+            for (let dx = -1; dx <= 1; dx++) {
+              const xx = gx + dx; if (xx < 0 || xx >= gw) continue;
+              s += src[yy * gw + xx]; n++;
+            }
+          }
+          dst[gy * gw + gx] = s / n;
+        }
+      }
+      src = dst;
+    }
+    return src;
+  }
+  function scanWiden(grid, gw, gh, wantMin) {
+    const dst = new Float32Array(gw * gh);
+    for (let y = 0; y < gh; y++) {
+      for (let x = 0; x < gw; x++) {
+        let m = wantMin ? 1e9 : -1e9;
+        for (let dy = -1; dy <= 1; dy++) {
+          const yy = y + dy; if (yy < 0 || yy >= gh) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const xx = x + dx; if (xx < 0 || xx >= gw) continue;
+            const v = grid[yy * gw + xx];
+            if (wantMin ? v < m : v > m) m = v;
+          }
+        }
+        dst[y * gw + x] = m;
+      }
+    }
+    return dst;
+  }
+
+  function scanPhotoCanvas(source, opts) {
+    opts = opts || {};
+    const mode = opts.mode === 'soft' ? 'soft' : 'strong';
+    const strength = clamp(typeof opts.strength === 'number' ? opts.strength : (mode === 'soft' ? 55 : 60), 0, 100) / 100;
     const cw = source.width, ch = source.height;
+    if (!cw || !ch) return source;
     const canvas = document.createElement('canvas');
     canvas.width = cw; canvas.height = ch;
     const ctx = canvas.getContext('2d');
@@ -439,63 +524,139 @@
       img = ctx.getImageData(0, 0, cw, ch);
     } catch (e) { return source; }
     const d = img.data, total = cw * ch;
-    const lum = new Uint8ClampedArray(total);
-    for (let p = 0, i = 0; p < total; p++, i += 4) lum[p] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
-    const B = Math.max(8, Math.round(Math.max(cw, ch) / 64));
-    const gw = Math.max(1, Math.ceil(cw / B)), gh = Math.max(1, Math.ceil(ch / B));
-    const bg = new Float32Array(gw * gh);
-    const hist = new Uint32Array(256);
-    for (let gy = 0; gy < gh; gy++) {
-      for (let gx = 0; gx < gw; gx++) {
-        hist.fill(0);
-        const x0 = gx * B, x1 = Math.min(cw, x0 + B), y0 = gy * B, y1 = Math.min(ch, y0 + B);
+    const lum = new Float32Array(total);
+    for (let p = 0, i = 0; p < total; p++, i += 4) lum[p] = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+
+    const minDim = Math.min(cw, ch);
+    // 1) 조명(배경) 지도 — 큰 블록 90% 분위
+    const B1 = clamp(Math.round(minDim / 7), 28, 220);
+    const big = scanGridPercentile(lum, cw, ch, B1, 0.90);
+    const bgGrid = scanBoxSmooth(big.grid, big.gw, big.gh, 2);
+    const gw1 = big.gw, gh1 = big.gh;
+
+    // 2) 배경 대비 비율(ratio) → 작은 블록의 잉크/종이 수준
+    const ratio = new Float32Array(total);
+    for (let y = 0; y < ch; y++) {
+      const gy1 = Math.min(gh1 - 1, Math.floor(y / B1));
+      const row = y * cw;
+      for (let x = 0; x < cw; x++) {
+        const gx1 = Math.min(gw1 - 1, Math.floor(x / B1));
+        const b = Math.max(24, bgGrid[gy1 * gw1 + gx1]);
+        ratio[row + x] = lum[row + x] / b;
+      }
+    }
+    const B2 = clamp(Math.round(minDim / 42), 9, 40);
+    const gw2 = Math.max(1, Math.ceil(cw / B2)), gh2 = Math.max(1, Math.ceil(ch / B2));
+    const loG = new Float32Array(gw2 * gh2), hiG = new Float32Array(gw2 * gh2);
+    const histR = new Uint32Array(256);
+    for (let gy = 0; gy < gh2; gy++) {
+      for (let gx = 0; gx < gw2; gx++) {
+        histR.fill(0);
+        const x0 = gx * B2, x1 = Math.min(cw, x0 + B2), y0 = gy * B2, y1 = Math.min(ch, y0 + B2);
         let n = 0;
         for (let y = y0; y < y1; y++) {
           const row = y * cw;
-          for (let x = x0; x < x1; x++) { hist[lum[row + x]]++; n++; }
-        }
-        let acc = 0, pct = 255;
-        const target = n * 0.85;
-        for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= target) { pct = v; break; } }
-        bg[gy * gw + gx] = Math.max(pct, 48);
-      }
-    }
-    const bg2 = new Float32Array(gw * gh);
-    for (let gy = 0; gy < gh; gy++) {
-      for (let gx = 0; gx < gw; gx++) {
-        let s = 0, n = 0;
-        for (let dy = -1; dy <= 1; dy++) {
-          const yy = gy + dy; if (yy < 0 || yy >= gh) continue;
-          for (let dx = -1; dx <= 1; dx++) {
-            const xx = gx + dx; if (xx < 0 || xx >= gw) continue;
-            s += bg[yy * gw + xx]; n++;
+          for (let x = x0; x < x1; x++) {
+            const r = ratio[row + x];
+            const idx = r <= 0 ? 0 : (r >= 1.25 ? 255 : (r * 204) | 0);
+            histR[idx]++; n++;
           }
         }
-        bg2[gy * gw + gx] = s / n;
+        if (!n) { loG[gy * gw2 + gx] = 0.5; hiG[gy * gw2 + gx] = 1.0; continue; }
+        let acc = 0, lo = 1, hi = 1, lowDone = false;
+        const tLo = Math.max(1, Math.round(n * 0.08)), tHi = Math.max(1, Math.round(n * 0.92));
+        for (let v = 0; v < 256; v++) {
+          acc += histR[v];
+          if (!lowDone && acc >= tLo) { lo = v / 204; lowDone = true; }
+          if (acc >= tHi) { hi = v / 204; break; }
+        }
+        loG[gy * gw2 + gx] = lo; hiG[gy * gw2 + gx] = hi;
       }
     }
-    const LO = 0.42, RANGE = 0.90 - 0.42;
+    const loW = scanWiden(scanBoxSmooth(loG, gw2, gh2, 2), gw2, gh2, true);
+    const hiW = scanWiden(scanBoxSmooth(hiG, gw2, gh2, 2), gw2, gh2, false);
+
+    const BLACK = mode === 'strong' ? 10 : 36;
+    const WHITE = mode === 'strong' ? 255 : 252;
+    const cMin = mode === 'strong' ? 0.13 : 0.075;
+    let center, half;
+    if (mode === 'strong') { center = 0.20 + 0.30 * strength; half = 0.04 + 0.09 * strength; }
+    else { center = 0.12 + 0.30 * strength; half = 0.40 - 0.18 * strength; }
+    const cA = center - half, cB = center + half;
+    const outV = new Uint8Array(total);
     for (let y = 0; y < ch; y++) {
-      const fy = (y + 0.5) / B - 0.5;
-      const y0 = Math.floor(fy), ty = fy - y0;
-      const ya = clamp(y0, 0, gh - 1), yb = clamp(y0 + 1, 0, gh - 1);
-      const rowa = ya * gw, rowb = yb * gw, row = y * cw;
+      const fy = (y + 0.5) / B2 - 0.5; const y0 = Math.floor(fy), ty = fy - y0;
+      const ya = clamp(y0, 0, gh2 - 1), yb = clamp(y0 + 1, 0, gh2 - 1);
+      const rowa = ya * gw2, rowb = yb * gw2, row = y * cw;
       for (let x = 0; x < cw; x++) {
-        const fx = (x + 0.5) / B - 0.5;
-        const x0 = Math.floor(fx), tx = fx - x0;
-        const xa = clamp(x0, 0, gw - 1), xb = clamp(x0 + 1, 0, gw - 1);
-        const b = ((bg2[rowa + xa] * (1 - tx) + bg2[rowa + xb] * tx) * (1 - ty)) +
-                  ((bg2[rowb + xa] * (1 - tx) + bg2[rowb + xb] * tx) * ty);
-        const p = row + x;
-        let t = (lum[p] / (b || 128) - LO) / RANGE;
-        if (t < 0) t = 0; else if (t > 1) t = 1;
-        t = t * t * (3 - 2 * t);
-        const v = (14 + t * 241) | 0;
-        const o = p * 4;
+        const fx = (x + 0.5) / B2 - 0.5; const x0 = Math.floor(fx), tx = fx - x0;
+        const xa = clamp(x0, 0, gw2 - 1), xb = clamp(x0 + 1, 0, gw2 - 1);
+        const w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty;
+        const lo = loW[rowa + xa] * w00 + loW[rowa + xb] * w10 + loW[rowb + xa] * w01 + loW[rowb + xb] * w11;
+        const hi = hiW[rowa + xa] * w00 + hiW[rowa + xb] * w10 + hiW[rowb + xa] * w01 + hiW[rowb + xb] * w11;
+        const p = row + x, o = p * 4;
+        const c = hi - lo;
+        let v;
+        if (c < cMin) v = 255;
+        else {
+          const n = (ratio[p] - lo) / c;
+          v = (BLACK + (WHITE - BLACK) * scanSmoothstep(cA, cB, n)) | 0;
+        }
+        outV[p] = v;
         d[o] = v; d[o + 1] = v; d[o + 2] = v; d[o + 3] = 255;
       }
     }
+    // 먼지(고립된 점) 제거 · 작은 구멍 메우기 (진하게 모드)
+    if (mode === 'strong' && cw > 2 && ch > 2) {
+      for (let y = 1; y < ch - 1; y++) {
+        const row = y * cw;
+        for (let x = 1; x < cw - 1; x++) {
+          const p = row + x;
+          const dark = outV[p] < 128;
+          let cnt = 0;
+          for (let dy = -1; dy <= 1; dy++) {
+            const r2 = p + dy * cw;
+            if (outV[r2 - 1] < 128) cnt++;
+            if (dy !== 0 && outV[r2 + 1] < 128) cnt++;
+            if (dy !== 0 && outV[r2] < 128) cnt++;
+          }
+          let nv = outV[p];
+          if (dark && cnt <= 1) nv = 255;
+          else if (!dark && cnt >= 7) nv = BLACK;
+          if (nv !== outV[p]) { const o = p * 4; d[o] = nv; d[o + 1] = nv; d[o + 2] = nv; outV[p] = nv; }
+        }
+      }
+    }
     ctx.putImageData(img, 0, 0);
+    return canvas;
+  }
+
+  /* 회전(rot: 0/90/180/270) + 자르기(crop: 회전 후 좌표 기준 0~1) → 캔버스 */
+  function transformCanvasCrop(img, rot, crop, maxSide) {
+    rot = (((rot || 0) % 360) + 360) % 360;
+    const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    const baseW = (rot === 90 || rot === 270) ? ih : iw;
+    const baseH = (rot === 90 || rot === 270) ? iw : ih;
+    const cr = crop || { x: 0, y: 0, w: 1, h: 1 };
+    const sx = cr.x * baseW, sy = cr.y * baseH, sw = Math.max(1, cr.w * baseW), sh = Math.max(1, cr.h * baseH);
+    const scale = Math.min(1, (maxSide || 1600) / Math.max(sw, sh));
+    const cw = Math.max(1, Math.round(sw * scale)), ch = Math.max(1, Math.round(sh * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = cw; canvas.height = ch;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, cw, ch);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    const fullW = baseW * scale, fullH = baseH * scale;
+    ctx.save();
+    ctx.translate(-sx * scale, -sy * scale);
+    if (!rot) {
+      ctx.drawImage(img, 0, 0, fullW, fullH);
+    } else {
+      ctx.translate(fullW / 2, fullH / 2);
+      ctx.rotate(rot * Math.PI / 180);
+      ctx.drawImage(img, -iw * scale / 2, -ih * scale / 2, iw * scale, ih * scale);
+    }
+    ctx.restore();
     return canvas;
   }
   function canvasJpegDataUrl(canvas, quality, maxLen) {
@@ -505,13 +666,13 @@
     return url;
   }
   /* 사진 파일 → 스캔 보정본(dataUrl) + 원본(origDataUrl)을 함께 만든다. 원본 모드면 원본만 저장. */
-  function processPhotoFile(file, useScan, rotation) {
+  function processPhotoFile(file, useScan, rotation, scanOpts) {
     return loadImageFile(file).then(img => {
       const src = drawPhotoCanvas(img, 1600, rotation || 0);
       const scanOn = useScan !== false;
       let dataUrl, origDataUrl = '', origW = 0, origH = 0;
       if (scanOn) {
-        dataUrl = canvasJpegDataUrl(scanPhotoCanvas(src), 0.82, 900000);
+        dataUrl = canvasJpegDataUrl(scanPhotoCanvas(src, scanOpts), 0.82, 900000);
         const orig = drawPhotoCanvas(img, 1280, rotation || 0);
         origDataUrl = canvasJpegDataUrl(orig, 0.75, 700000);
         origW = orig.width; origH = orig.height;
@@ -589,7 +750,7 @@
       '<button type="button" class="btn btn-primary btn-sm" data-action="photo-pick" data-mode="camera" data-kind="' + kind + '" data-number="' + esc(number) + '">' + icon('camera') + ' 카메라로 찍기</button>' +
       '<button type="button" class="btn btn-ghost btn-sm" data-action="photo-pick" data-mode="gallery" data-kind="' + kind + '" data-number="' + esc(number) + '">' + icon('image') + ' 앨범에서 고르기</button>' +
       '<button type="button" class="icon-btn plain sm" data-action="photo-add-cancel" aria-label="닫기" title="닫기">' + icon('x') + '</button>' +
-      '<p class="fine photo-scan-hint">' + photoScanOptionHTML() + '<span>스캔 문서처럼 자동 보정합니다 · 사진을 열면 원본 비교·회전이 돼요</span></p>' +
+      '<p class="fine photo-scan-hint">' + photoScanOptionHTML() + '<span>사진을 고르면 자르기·스캔·글자 판독 모달이 먼저 열립니다</span></p>' +
     '</div>';
   }
   function photoFootHTML(kind, number, photos) {
@@ -602,44 +763,27 @@
     return '<div class="photo-add-controls">' +
       '<button type="button" class="btn btn-soft btn-sm" data-action="photo-pick" data-mode="camera" data-kind="' + kind + '" data-number="' + esc(number) + '">' + icon('camera') + ' 카메라로 찍기</button>' +
       '<button type="button" class="btn btn-soft btn-sm" data-action="photo-pick" data-mode="gallery" data-kind="' + kind + '" data-number="' + esc(number) + '">' + icon('image') + ' 앨범에서 고르기</button>' +
-      '<p class="fine photo-scan-hint">' + photoScanOptionHTML() + '<span>스캔 문서처럼 자동 보정합니다</span></p>' +
+      '<p class="fine photo-scan-hint">' + photoScanOptionHTML() + '<span>사진을 고르면 자르기·스캔·판독 모달이 먼저 열립니다</span></p>' +
     '</div>';
   }
 
+  /* 사진 파일을 고르면 v6부터는 바로 저장하지 않고, 자르기·회전·스캔·판독 모달을 먼저 띄운다 */
   async function handlePhotoFiles(files, target) {
-    if (!target || !target.kind || !target.number) return;
+    if (!target || !target.kind) return;
     const imgs = Array.from(files || []).filter(f => f && ((f.type && f.type.indexOf('image/') === 0) || (!f.type && /\.(png|jpe?g|webp|gif|heic|heif|bmp)$/i.test(f.name || ''))));
     if (!imgs.length) { showToast('이미지 파일을 선택해 주세요'); return; }
     if (imgs.length > 8) showToast('한 번에 최대 8장까지 추가됩니다');
     const batch = imgs.slice(0, 8);
-    showToast('사진을 준비하는 중…');
-    const useScan = state.prefs.photoScan !== false;
-    const added = [];
-    for (let i = 0; i < batch.length; i++) {
-      try {
-        const c = await processPhotoFile(batch[i], useScan, 0);
-        const extra = { origDataUrl: c.origDataUrl, origWidth: c.origWidth, origHeight: c.origHeight };
-        if (target.inModal) {
-          added.push(Object.assign({ id: 'tmp_' + uid(), temp: true, kind: target.kind, number: target.number, dataUrl: c.dataUrl, width: c.width, height: c.height, bytes: c.bytes, createdAt: Date.now() + i }, extra));
-        } else {
-          const rec = Object.assign({ id: 'ph_' + uid(), kind: target.kind, number: String(target.number), dataUrl: c.dataUrl, width: c.width, height: c.height, bytes: c.bytes, createdAt: Date.now() + i }, extra);
-          try { await idbPhotoPut(rec); } catch (e) { showToast('이 브라우저에서는 사진을 저장할 수 없어요'); return; }
-          addPhotoToState(rec);
-          added.push(rec);
-        }
-      } catch (e) { /* skip unreadable image */ }
-    }
-    if (!added.length) { showToast('사진을 불러오지 못했어요'); return; }
-    if (target.inModal) {
-      state.modalPhotos = (state.modalPhotos || []).concat(added);
-      renderLibPhotoList();
-    } else {
-      if (useScan) state.ui.photoView[photoViewKey(target.kind, String(target.number))] = 'scan';
-      state.photoVersion++;
-      if (state.view === 'editor') renderViewer(true);
-      if (state.view === 'library') renderLibrary();
-    }
-    showToast(added.length + '장의 사진을 ' + (useScan ? '스캔 보정해 ' : '') + '추가했습니다');
+    const dest = target.inModal ? 'libform' : (target.dest === 'note' || target.dest === 'library' ? target.dest : 'card');
+    if (!target.inModal && dest === 'card' && !target.number) return;
+    openScanModal({
+      kind: target.kind === 'reading' ? 'reading' : 'hymn',
+      dest: dest,
+      number: target.number ? String(target.number) : '',
+      noteId: state.currentNoteId || '',
+      file: batch[0],
+      queue: batch.slice(1)
+    });
   }
 
   function renderLibPhotoList() {
@@ -713,6 +857,7 @@
           '<div class="lightbox-title">' + label + ' ' + esc(lb.number) + ' <span>· ' + (idx + 1) + ' / ' + photos.length + '</span></div>' +
           '<div class="lightbox-actions">' +
             photoViewToggleHTML(lb.kind, lb.number, photos, 'light') +
+            '<button type="button" class="icon-btn light sm" data-action="photo-edit-open" data-kind="' + lb.kind + '" data-number="' + esc(lb.number) + '" data-photo="' + esc(p.id) + '" title="자르기 · 재보정 · 판독" aria-label="사진 자르기·재보정·판독">' + icon('edit') + '</button>' +
             '<button type="button" class="icon-btn light sm" data-action="photo-rotate" data-kind="' + lb.kind + '" data-number="' + esc(lb.number) + '" data-photo="' + esc(p.id) + '" title="90° 회전" aria-label="사진 90도 회전">' + icon('rotate') + '</button>' +
             '<button type="button" class="icon-btn light sm" data-action="photo-delete-ask" data-kind="' + lb.kind + '" data-number="' + esc(lb.number) + '" data-photo="' + esc(p.id) + '" title="이 사진 삭제" aria-label="이 사진 삭제">' + icon('trash') + '</button>' +
             '<button type="button" class="icon-btn light sm" data-action="lightbox-close" title="닫기 (Esc)" aria-label="사진 닫기">' + icon('x') + '</button>' +
@@ -721,7 +866,7 @@
         (photos.length > 1 ? '<button type="button" class="lightbox-nav prev" data-action="lightbox-step" data-dir="-1" aria-label="이전 사진">' + icon('chevronLeft') + '</button>' : '') +
         '<div class="lightbox-stage" id="lightboxStage"><img class="lightbox-img' + (photoCSSScan(p, view) ? ' lightbox-css-scan' : '') + '" id="lightboxImg" src="' + photoSrc(p, view) + '" alt="' + label + ' ' + esc(lb.number) + ' 사진 ' + (idx + 1) + '" draggable="false"></div>' +
         (photos.length > 1 ? '<button type="button" class="lightbox-nav next" data-action="lightbox-step" data-dir="1" aria-label="다음 사진">' + icon('chevronRight') + '</button>' : '') +
-        '<div class="lightbox-hint">사진을 탭하면 확대 · ' + (photos.length > 1 ? '← → 로 넘기기 · ' : '') + '회전 · 스캔/원본 · Esc 닫기</div>' +
+        '<div class="lightbox-hint">사진을 탭하면 확대 · ' + (photos.length > 1 ? '← → 로 넘기기 · ' : '') + '연필=자르기·재보정·판독 · 회전 · 스캔/원본 · Esc 닫기</div>' +
       '</div>';
     const img = $('#lightboxImg');
     if (img) {
@@ -747,7 +892,7 @@
       const img = await loadImageFromDataUrl(p.origDataUrl || p.dataUrl);
       const src = drawPhotoCanvas(img, 1600, 90);
       const hasOrig = !!p.origDataUrl;
-      p.dataUrl = hasOrig ? canvasJpegDataUrl(scanPhotoCanvas(src), 0.82, 900000) : canvasJpegDataUrl(src, 0.82, 1400000);
+      p.dataUrl = hasOrig ? canvasJpegDataUrl(scanPhotoCanvas(src, { mode: p.scanMode || 'strong', strength: typeof p.scanStrength === 'number' ? p.scanStrength : 60 }), 0.82, 900000) : canvasJpegDataUrl(src, 0.82, 1400000);
       p.width = src.width; p.height = src.height;
       if (hasOrig) {
         const orig = drawPhotoCanvas(img, 1280, 90);
@@ -763,6 +908,733 @@
       if (state.view === 'library') renderLibrary();
       showToast('사진을 90° 회전했습니다');
     } catch (e) { showToast('사진을 회전하지 못했어요'); }
+  }
+
+  /* ------------------------------------------------------------
+     Scan modal v6 — 자르기 · 회전 · 스캔 스타일 · 글자 판독(OCR)
+     OCR: Tesseract.js v5 (CDN, 필요할 때 지연 로드) — 모든 처리는 기기 안에서만
+  ------------------------------------------------------------ */
+  function scanKindMax(kind) { return kind === 'reading' ? READING_MAX : HYMN_MAX; }
+  function scanKindLabel(kind) { return kind === 'reading' ? '교독문' : '찬송가'; }
+  function scanKindPk(kind) { return kind === 'reading' ? 'reading' : 'hymn'; }
+  function scanListKey(kind) { return kind === 'reading' ? 'readings' : 'hymns'; }
+  function scanKindFromLibKind(libKind) { return libKind === 'readings' ? 'reading' : 'hymn'; }
+  function scanDefaultApply(sc) {
+    // 번호가 이미 정해진 곳(카드 사진 추가·기존 사진 재보정·보관함 폼)의 기본값은 "사진만 저장" — 기존 내용을 건드리지 않음
+    if (sc.dest !== 'note' && sc.dest !== 'library') return 'photo';
+    const numEl = document.getElementById('scanNumber');
+    const liveNum = numEl ? (parseNumList(numEl.value)[0] || '') : '';
+    const num = liveNum || (sc.number ? String(sc.number) : '');
+    if (num) {
+      const store = sc.kind === 'hymn' ? state.hymns : state.readings;
+      const item = store[num];
+      if (item && (item.lyrics || item.text || item.title)) return 'append';
+    }
+    return 'write';
+  }
+  function scanModeBtn(mode, label) {
+    const on = state.scan && state.scan.mode === mode;
+    return '<button type="button" class="' + (on ? 'active' : '') + '" data-action="scan-mode" data-mode="' + mode + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + label + '</button>';
+  }
+  function scanRotate() {
+    const sc = state.scan; if (!sc) return;
+    sc.rot = (sc.rot + 90) % 360;
+    const c = sc.crop;
+    // 시계 방향 90°: (x, y, w, h) → (1 - y - h, x, h, w)
+    sc.crop = { x: clamp(1 - (c.y + c.h), 0, 1), y: clamp(c.x, 0, 1), w: c.h, h: c.w };
+    buildScanPreview();
+    markScanOcrStale('90° 회전했어요. “다시 판독”을 누르면 새 방향으로 글자를 읽습니다.');
+  }
+  function scanCropReset() {
+    const sc = state.scan; if (!sc) return;
+    sc.crop = { x: 0, y: 0, w: 1, h: 1 };
+    sc.autoCropped = false;
+    layoutScanCrop();
+    updateScanTip();
+    markScanOcrStale('자르기 영역을 사진 전체로 되돌렸어요. “다시 판독”을 누르면 다시 읽습니다.');
+  }
+  function scanSetMode(mode) {
+    const sc = state.scan; if (!sc) return;
+    sc.mode = (mode === 'soft' || mode === 'orig') ? mode : 'strong';
+    $$('.scan-seg button').forEach(b => {
+      const on = b.dataset.mode === sc.mode;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    const sl = $('#scanStrength'); if (sl) sl.disabled = sc.mode === 'orig';
+    scheduleScanPreview();
+    markScanOcrStale('스캔 스타일을 바꿨어요. “다시 판독”을 누르면 다시 읽습니다.');
+  }
+
+  /* ---------- 페이지 자동 자르기 추정 (밝은 종이 영역의 가장 큰 사각형) ---------- */
+  function detectPageCrop(img) {
+    const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    if (!iw || !ih) return null;
+    const W = 96, H = Math.max(24, Math.round(96 * ih / iw));
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, W, H);
+    let data;
+    try { data = ctx.getImageData(0, 0, W, H).data; } catch (e) { return null; }
+    const lum = new Float32Array(W * H);
+    for (let i = 0, p = 0; p < W * H; p++, i += 4) lum[p] = data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+    const sorted = Array.from(lum).sort((a, b) => a - b);
+    const P = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.9))] || 200;
+    const thr = Math.max(60, P * 0.62);
+    const mask = new Uint8Array(W * H);
+    for (let p = 0; p < W * H; p++) mask[p] = lum[p] >= thr ? 1 : 0;
+    // 3x3 평활화 — 인쇄물/그림자 점을 완화
+    const ms = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      let s = 0, n = 0;
+      for (let dy = -1; dy <= 1; dy++) { const yy = y + dy; if (yy < 0 || yy >= H) continue;
+        for (let dx = -1; dx <= 1; dx++) { const xx = x + dx; if (xx < 0 || xx >= W) continue; s += mask[yy * W + xx]; n++; } }
+      ms[y * W + x] = (s / n) >= 0.5 ? 1 : 0;
+    }
+    // 열 방향 밝은 비율 → 연속 구간(옆 페이지 등은 분리)
+    const colFrac = new Float32Array(W);
+    for (let x = 0; x < W; x++) { let s = 0; for (let y = 0; y < H; y++) s += ms[y * W + x]; colFrac[x] = s / H; }
+    const runs = [];
+    let start = -1;
+    for (let x = 0; x <= W; x++) {
+      const on = x < W && colFrac[x] >= 0.30;
+      if (on && start < 0) start = x;
+      if (!on && start >= 0) { runs.push([start, x]); start = -1; }
+    }
+    // 작은 틈(1칸)만 이어 붙임 — 옆 페이지와의 책상 틈은 분리 유지
+    const merged = [];
+    runs.forEach(r => {
+      const last = merged[merged.length - 1];
+      if (last && r[0] - last[1] <= 1) last[1] = r[1];
+      else merged.push([r[0], r[1]]);
+    });
+    let best = null;
+    for (let i = 0; i < merged.length; i++) {
+      let x0 = merged[i][0], x1 = merged[i][1];
+      if (x1 - x0 < W * 0.18) continue;
+      let r0 = -1, r1 = -1;
+      for (let y = 0; y < H; y++) {
+        let s = 0; for (let x = x0; x < x1; x++) s += ms[y * W + x];
+        if (s / (x1 - x0) >= 0.35) { if (r0 < 0) r0 = y; r1 = y + 1; }
+      }
+      if (r0 < 0 || (r1 - r0) < H * 0.18) continue;
+      // 행 범위 안에서 다시 열 범위를 다듬기
+      let cx0 = x1, cx1 = x0;
+      for (let x = x0; x < x1; x++) {
+        let s = 0; for (let y = r0; y < r1; y++) s += ms[y * W + x];
+        if (s / (r1 - r0) >= 0.35) { if (x < cx0) cx0 = x; if (x + 1 > cx1) cx1 = x + 1; }
+      }
+      const area = (cx1 - cx0) * (r1 - r0);
+      if (!best || area > best.area) best = { x0: cx0, x1: cx1, y0: r0, y1: r1, area: area };
+    }
+    if (!best) return null;
+    let crop = { x: best.x0 / W, y: best.y0 / H, w: (best.x1 - best.x0) / W, h: (best.y1 - best.y0) / H };
+    if (crop.w * crop.h < 0.12 || crop.w * crop.h > 0.93) return null;
+    const mx = 0.012, my = 0.012;
+    crop = { x: clamp(crop.x + mx, 0, 1), y: clamp(crop.y + my, 0, 1), w: Math.max(0.05, crop.w - 2 * mx), h: Math.max(0.05, crop.h - 2 * my) };
+    if (crop.x + crop.w > 1) crop.w = 1 - crop.x;
+    if (crop.y + crop.h > 1) crop.h = 1 - crop.y;
+    return crop;
+  }
+
+  /* 사진 소스 선택(카메라/앨범) 초소형 모달 — 노트·보관함의 “사진으로 바로 올리기/자동 등록” */
+  function openScanChooser(kind, dest) {
+    const isReading = kind === 'reading';
+    const label = scanKindLabel(kind);
+    state.modalKind = 'scan-chooser';
+    state.modalPhotos = [];
+    els.modalRoot.innerHTML = '<div class="modal-backdrop"><div class="modal modal-sm scan-chooser" role="dialog" aria-modal="true" aria-label="사진으로 ' + label + ' 올리기">' +
+      '<div class="modal-head"><div><div class="eyebrow">Scan · OCR</div><h2 class="modal-title">사진으로 ' + label + ' 바로 올리기</h2></div>' +
+      '<button type="button" class="icon-btn plain sm" data-action="modal-close" aria-label="닫기">' + icon('x') + '</button></div>' +
+      '<p class="modal-desc" style="margin-bottom:16px">' + label + ' 페이지를 찍거나 앨범에서 고르면 자르기 · 스캔 보정 · 글자 판독을 한 화면에서 할 수 있어요. 번호와 제목을 자동으로 찾아 ' + label + ' 번호를 직접 입력하지 않아도 됩니다.</p>' +
+      '<div class="scan-choose-btns">' +
+        '<button type="button" class="btn btn-primary" data-action="scan-src-pick" data-mode="camera" data-kind="' + (isReading ? 'reading' : 'hymn') + '" data-dest="' + esc(dest || 'note') + '">' + icon('camera') + ' 카메라로 찍기</button>' +
+        '<button type="button" class="btn btn-ghost" data-action="scan-src-pick" data-mode="gallery" data-kind="' + (isReading ? 'reading' : 'hymn') + '" data-dest="' + esc(dest || 'note') + '">' + icon('image') + ' 앨범에서 고르기</button>' +
+      '</div>' +
+    '</div></div>';
+  }
+
+  function closeScanCleanup() {
+    state.scanActiveRun = 0;
+    state.ocr.curRun = 0;
+    if (state.scanPreviewTimer) { clearTimeout(state.scanPreviewTimer); state.scanPreviewTimer = null; }
+    state.scan = null;
+    onScanPointerUp();
+    state.libDraft = null;
+    state.modalPhotos = [];
+    state.modalDeletedPhotoIds = [];
+  }
+
+  async function openScanModal(opts) {
+    opts = opts || {};
+    const kind = opts.kind === 'reading' ? 'reading' : 'hymn';
+    let dest = ['note', 'library', 'libform', 'photo', 'card'].indexOf(opts.dest) >= 0 ? opts.dest : 'card';
+    const pk = scanKindPk(kind);
+    state.scanRunSeq++;
+    const runId = state.scanRunSeq;
+    state.scanActiveRun = runId;
+    const sc = {
+      kind: kind, dest: dest, number: opts.number ? String(opts.number) : '',
+      noteId: opts.noteId || state.currentNoteId || '',
+      existingPhotoId: opts.existingPhotoId || null,
+      queue: Array.isArray(opts.queue) ? opts.queue.slice() : [],
+      img: null, rot: 0, crop: { x: 0, y: 0, w: 1, h: 1 },
+      mode: 'strong', strength: 60,
+      ocr: { status: 'loading', msg: '', progress: 0, runId: runId },
+      autoNumber: '', autoTitle: '', autoText: '',
+      edited: { number: false, title: false, text: false },
+      applyAuto: true, ocrStale: false, saving: false
+    };
+    if (opts.existingPhotoId) {
+      const p = getPhotos(pk, sc.number).find(x => x.id === opts.existingPhotoId);
+      if (p) {
+        sc.mode = (p.scanMode === 'soft' || p.scanMode === 'orig' || p.scanMode === 'strong') ? p.scanMode : (p.origDataUrl ? 'strong' : 'orig');
+        sc.strength = typeof p.scanStrength === 'number' ? p.scanStrength : 60;
+      }
+    } else {
+      sc.mode = (state.prefs.scanMode === 'soft' || state.prefs.scanMode === 'orig' || state.prefs.scanMode === 'strong') ? state.prefs.scanMode : 'strong';
+      sc.strength = typeof state.prefs.scanStrength === 'number' ? state.prefs.scanStrength : 60;
+    }
+    state.modalKind = 'scan';
+    state.scan = sc;
+    state.scanDrag = null;
+    els.modalRoot.innerHTML = '<div class="modal-backdrop"><div class="modal modal-sm" role="dialog" aria-modal="true" aria-label="사진 준비 중">' +
+      '<div class="scan-loading"><span class="ocr-spin" aria-hidden="true"></span><span>사진을 준비하고 있어요…</span></div></div></div>';
+    try {
+      if (opts.file) sc.img = await loadImageFile(opts.file);
+      else if (opts.existingPhotoId) {
+        const p = getPhotos(pk, sc.number).find(x => x.id === opts.existingPhotoId);
+        if (!p) throw new Error('사진을 찾을 수 없어요');
+        sc.img = await loadImageFromDataUrl(p.origDataUrl || p.dataUrl);
+      } else if (opts.img) sc.img = opts.img;
+      else throw new Error('사진이 없습니다');
+    } catch (e) {
+      if (state.scan === sc) closeModal();
+      showToast('사진을 불러오지 못했어요');
+      if (dest === 'libform' && state.libDraft) restoreLibDraftAfterScanCancel();
+      return;
+    }
+    if (state.scan !== sc) return; // 그사이 닫혔음
+    // 페이지 부분 자동 자르기 (옆 페이지·책상이 크게 들어온 경우)
+    if (dest !== 'photo') {
+      try { const auto = detectPageCrop(sc.img); if (auto) { sc.crop = auto; sc.autoCropped = true; } } catch (e) { /* 자동 자르기 실패 시 전체 유지 */ }
+    }
+    renderScanModal();
+    buildScanPreview();
+    updateScanTip();
+    runScanOcr();
+  }
+
+  function updateScanTip() {
+    const sc = state.scan; if (!sc) return;
+    const tip = document.querySelector('.scan-tip'); if (!tip) return;
+    const label = scanKindLabel(sc.kind);
+    if (sc.autoCropped) tip.textContent = '페이지 부분을 자동으로 잘라 맞추었어요. 필요하면 모서리·변 핸들을 끌어 조정하거나 “전체 선택”을 누르세요. 자르기·회전·스타일을 바꾸면 미리보기가 바로 바뀝니다.';
+    else tip.textContent = '모서리·변 핸들을 끌어 ' + label + ' 부분만 맞추세요. 자르기·회전·스타일·진하기를 바꾸면 미리보기가 바로 바뀝니다.';
+  }
+
+  function renderScanModal() {
+    const sc = state.scan; if (!sc) return;
+    const label = scanKindLabel(sc.kind);
+    const isPhotoEdit = sc.dest === 'photo';
+    const title = isPhotoEdit ? '사진 자르기 · 재보정 · 판독'
+      : (sc.dest === 'note' ? '사진으로 ' + label + ' 바로 올리기'
+      : (sc.dest === 'library' ? '사진으로 ' + label + ' 자동 등록'
+      : (sc.dest === 'libform' ? '사진 추가 · 스캔 · 판독' : label + ' ' + (sc.number || '') + ' 사진 스캔 · 판독')));
+    const textLabel = sc.kind === 'hymn' ? '가사' : '본문';
+    els.modalRoot.innerHTML = '<div class="modal-backdrop"><div class="modal scan-modal" role="dialog" aria-modal="true" aria-label="' + esc(title) + '">' +
+      '<div class="modal-head scan-modal-head"><div><div class="eyebrow">Scan · Crop · OCR</div><h2 class="modal-title">' + esc(title) + '</h2></div>' +
+      '<button type="button" class="icon-btn plain sm" data-action="scan-close" aria-label="닫기">' + icon('x') + '</button></div>' +
+      '<div class="scan-body">' +
+        '<div class="scan-left">' +
+          '<div class="scan-stage" id="scanStage"><canvas id="scanPreview" aria-label="스캔 미리보기"></canvas>' +
+            '<div class="scan-crop" id="scanCrop" data-handle="move">' +
+              '<span class="crop-handle nw" data-handle="nw"></span><span class="crop-handle n" data-handle="n"></span><span class="crop-handle ne" data-handle="ne"></span>' +
+              '<span class="crop-handle w" data-handle="w"></span><span class="crop-handle e" data-handle="e"></span>' +
+              '<span class="crop-handle sw" data-handle="sw"></span><span class="crop-handle s" data-handle="s"></span><span class="crop-handle se" data-handle="se"></span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="scan-tools">' +
+            '<div class="scan-row">' +
+              '<button type="button" class="btn btn-soft btn-sm" data-action="scan-rotate" title="90° 회전">' + icon('rotate') + ' 90° 회전</button>' +
+              '<button type="button" class="btn btn-soft btn-sm" data-action="scan-crop-reset" title="자르기 영역을 사진 전체로">전체 선택</button>' +
+              '<div class="scan-seg" role="group" aria-label="스캔 스타일">' + scanModeBtn('strong', '스캔(진하게)') + scanModeBtn('soft', '스캔(부드럽게)') + scanModeBtn('orig', '원본(컬러)') + '</div>' +
+            '</div>' +
+            '<div class="scan-slider-row"><label for="scanStrength">진하기</label><input type="range" id="scanStrength" min="0" max="100" step="1" value="' + Math.round(sc.strength) + '"' + (sc.mode === 'orig' ? ' disabled' : '') + ' aria-label="진하기(대비)"><span class="scan-strength-val" id="scanStrengthVal">' + Math.round(sc.strength) + '</span></div>' +
+            '<p class="fine scan-tip">모서리·변 핸들을 끌어 ' + label + ' 부분만 맞추세요. 자르기·회전·스타일·진하기를 바꾸면 미리보기가 바로 바뀝니다.</p>' +
+          '</div>' +
+        '</div>' +
+        '<div class="scan-right">' +
+          '<div class="ocr-status" id="ocrStatus" aria-live="polite"></div>' +
+          '<div class="scan-fields">' +
+            '<label class="field scan-num-field"><span class="field-label">' + label + ' 번호 (자동 인식)</span><input class="field-control" id="scanNumber" inputmode="numeric" maxlength="3" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="예: ' + (sc.kind === 'hymn' ? '57' : '13') + '" value="' + esc(sc.number || '') + '"></label>' +
+            '<label class="field"><span class="field-label">제목</span><input class="field-control" id="scanTitle" type="text" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="' + (sc.kind === 'hymn' ? '찬송가 제목 (선택)' : '제목 (선택)') + '" value=""></label>' +
+          '</div>' +
+          '<label class="field"><span class="field-label">' + textLabel + ' 미리보기 (확인·수정)</span><textarea class="field-control scan-textarea" id="scanText" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="글자 판독 결과가 여기에 채워집니다. 직접 입력·수정도 돼요."></textarea></label>' +
+          '<p class="fine ocr-warn">악보 오선지 사이 작은 가사는 오타가 날 수 있어요. 번호·제목·가사를 확인한 뒤 저장해 주세요.</p>' +
+          '<label class="field scan-apply-field"><span class="field-label">내용 반영</span><select class="field-control" id="scanApply">' +
+            '<option value="photo">사진만 저장 (내용은 그대로)</option>' +
+            '<option value="write">제목·' + textLabel + ' 저장 (기존 내용 덮어쓰기)</option>' +
+            '<option value="append">제목·' + textLabel + '를 기존 내용에 추가</option>' +
+          '</select></label>' +
+          '<div class="scan-foot">' +
+            '<button type="button" class="btn btn-soft btn-sm" data-action="scan-ocr" id="scanOcrBtn">' + icon('search') + ' 다시 판독</button>' +
+            '<span class="scan-foot-gap"></span>' +
+            '<button type="button" class="btn btn-ghost btn-sm" data-action="scan-close">취소</button>' +
+            '<button type="button" class="btn btn-primary btn-sm" data-action="scan-save" id="scanSaveBtn">' + icon('check') + ' 저장</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+    '</div></div>';
+    const sel = $('#scanApply');
+    if (sel) sel.value = scanDefaultApply(sc);
+    sc.ocr.status = 'idle';
+    setOcrStatus('running', '글자 판독을 준비하고 있어요…', 0);
+  }
+
+  /* ---------- 미리보기 · 자르기 프레임 ---------- */
+  function buildScanPreview() {
+    const sc = state.scan; if (!sc || !sc.img) return;
+    const img = sc.img, iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    const rot = sc.rot;
+    const baseW = (rot === 90 || rot === 270) ? ih : iw, baseH = (rot === 90 || rot === 270) ? iw : ih;
+    const scale = Math.min(1, SCAN_PREVIEW_MAX / Math.max(baseW, baseH));
+    const cw = Math.max(1, Math.round(baseW * scale)), ch = Math.max(1, Math.round(baseH * scale));
+    const raw = document.createElement('canvas'); raw.width = cw; raw.height = ch;
+    const ctx = raw.getContext('2d'); ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, cw, ch);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    if (!rot) ctx.drawImage(img, 0, 0, cw, ch);
+    else {
+      ctx.save(); ctx.translate(cw / 2, ch / 2); ctx.rotate(rot * Math.PI / 180);
+      ctx.drawImage(img, -iw * scale / 2, -ih * scale / 2, iw * scale, ih * scale); ctx.restore();
+    }
+    const out = sc.mode === 'orig' ? raw : scanPhotoCanvas(raw, { mode: sc.mode, strength: sc.strength });
+    const pv = $('#scanPreview'); if (!pv) return;
+    pv.width = out.width; pv.height = out.height;
+    pv.getContext('2d').drawImage(out, 0, 0);
+    layoutScanCrop();
+  }
+  function scheduleScanPreview() {
+    if (state.scanPreviewTimer) return;
+    state.scanPreviewTimer = setTimeout(() => { state.scanPreviewTimer = null; buildScanPreview(); }, 70);
+  }
+  function layoutScanCrop() {
+    const sc = state.scan; if (!sc) return;
+    const cv = $('#scanPreview'), stage = $('#scanStage'), cropEl = $('#scanCrop');
+    if (!cv || !stage || !cropEl) return;
+    const r = cv.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const c = sc.crop;
+    cropEl.style.left = (r.left - sr.left + c.x * r.width) + 'px';
+    cropEl.style.top = (r.top - sr.top + c.y * r.height) + 'px';
+    cropEl.style.width = Math.max(8, c.w * r.width) + 'px';
+    cropEl.style.height = Math.max(8, c.h * r.height) + 'px';
+  }
+  function onScanPointerDown(e) {
+    const sc = state.scan; if (!sc) return;
+    const cropEl = e.target && e.target.closest ? e.target.closest('#scanCrop') : null;
+    if (!cropEl) return;
+    const cv = $('#scanPreview'); if (!cv) return;
+    const r = cv.getBoundingClientRect(); if (!r.width || !r.height) return;
+    const handle = (e.target.dataset && e.target.dataset.handle) || 'move';
+    e.preventDefault();
+    state.scanDrag = { handle: handle, x: e.clientX, y: e.clientY, rect: { w: r.width, h: r.height }, crop: Object.assign({}, sc.crop), moved: false };
+    window.addEventListener('pointermove', onScanPointerMove, { passive: false });
+    window.addEventListener('pointerup', onScanPointerUp);
+    window.addEventListener('pointercancel', onScanPointerUp);
+  }
+  function onScanPointerMove(e) {
+    const d = state.scanDrag, sc = state.scan; if (!d || !sc) return;
+    if (e.cancelable) e.preventDefault();
+    const dx = (e.clientX - d.x) / d.rect.w, dy = (e.clientY - d.y) / d.rect.h;
+    if (dx === 0 && dy === 0) return;
+    d.moved = true;
+    const o = d.crop; let x = o.x, y = o.y, w = o.w, h = o.h;
+    const MIN = 0.06;
+    if (d.handle === 'move') { x = clamp(o.x + dx, 0, 1 - o.w); y = clamp(o.y + dy, 0, 1 - o.h); }
+    else {
+      if (d.handle.indexOf('w') >= 0) { const nx = clamp(o.x + dx, 0, o.x + o.w - MIN); w = o.x + o.w - nx; x = nx; }
+      if (d.handle.indexOf('e') >= 0) { w = clamp(o.w + dx, MIN, 1 - o.x); }
+      if (d.handle.indexOf('n') >= 0) { const ny = clamp(o.y + dy, 0, o.y + o.h - MIN); h = o.y + o.h - ny; y = ny; }
+      if (d.handle.indexOf('s') >= 0) { h = clamp(o.h + dy, MIN, 1 - o.y); }
+    }
+    sc.crop = { x: x, y: y, w: w, h: h };
+    layoutScanCrop();
+  }
+  function onScanPointerUp() {
+    const d = state.scanDrag;
+    state.scanDrag = null;
+    window.removeEventListener('pointermove', onScanPointerMove);
+    window.removeEventListener('pointerup', onScanPointerUp);
+    window.removeEventListener('pointercancel', onScanPointerUp);
+    if (d && d.moved && state.scan && state.scan.ocr && state.scan.ocr.status === 'done') markScanOcrStale('자르기 영역이 바뀌었어요. “다시 판독”을 누르면 새 영역으로 글자를 읽습니다.');
+  }
+  function markScanOcrStale(msg) {
+    const sc = state.scan; if (!sc) return;
+    sc.ocrStale = true;
+    if (sc.ocr.status === 'done' || sc.ocr.status === 'stale') setOcrStatus('stale', msg || '자르기·회전이 바뀌었어요. “다시 판독”을 누르면 다시 읽습니다.');
+  }
+  function setOcrStatus(status, msg, progress) {
+    const sc = state.scan; if (!sc) return;
+    sc.ocr.status = status; sc.ocr.msg = msg || ''; sc.ocr.progress = progress || 0;
+    const el = $('#ocrStatus'); if (!el) return;
+    el.className = 'ocr-status st-' + status;
+    const pct = Math.round((progress || 0) * 100);
+    if (status === 'running' || status === 'loading') {
+      el.innerHTML = '<span class="ocr-spin" aria-hidden="true"></span><span class="ocr-msg">' + esc(msg) + '</span>' +
+        (progress > 0 ? '<span class="ocr-bar"><i style="width:' + pct + '%"></i></span>' : '');
+    } else if (status === 'done') {
+      el.innerHTML = '<span class="ocr-ic">✓</span><span class="ocr-msg">' + esc(msg) + '</span>';
+    } else if (status === 'offline' || status === 'error') {
+      el.innerHTML = '<span class="ocr-ic">!</span><span class="ocr-msg">' + esc(msg) + '</span>';
+    } else if (status === 'stale') {
+      el.innerHTML = '<span class="ocr-ic">↻</span><span class="ocr-msg">' + esc(msg) + '</span>';
+    } else {
+      el.innerHTML = '<span class="ocr-msg">' + esc(msg) + '</span>';
+    }
+    const btn = $('#scanOcrBtn');
+    if (btn) btn.disabled = (status === 'running' || status === 'loading');
+  }
+
+  /* ---------- Tesseract.js (지연 로드) ---------- */
+  function loadTesseract() {
+    if (window.Tesseract && window.Tesseract.createWorker) return Promise.resolve(window.Tesseract);
+    if (state.ocr.loadP) return state.ocr.loadP;
+    state.ocr.loadP = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = TESSERACT_URL; s.async = true;
+      s.onload = () => (window.Tesseract && window.Tesseract.createWorker) ? resolve(window.Tesseract) : reject(new Error('ocr-load'));
+      s.onerror = () => reject(new Error('ocr-load'));
+      document.head.appendChild(s);
+    });
+    state.ocr.loadP.catch(() => { state.ocr.loadP = null; });
+    return state.ocr.loadP;
+  }
+  function getOcrWorker(lang) {
+    if (state.ocr.workers[lang]) return Promise.resolve(state.ocr.workers[lang]);
+    if (state.ocr.workerP[lang]) return state.ocr.workerP[lang];
+    const p = loadTesseract()
+      .then(T => T.createWorker(lang, 1, { logger: onOcrLog }))
+      .then(w => { state.ocr.workers[lang] = w; return w; });
+    state.ocr.workerP[lang] = p;
+    p.catch(() => { state.ocr.workerP[lang] = null; });
+    return p;
+  }
+  function onOcrLog(m) {
+    const sc = state.scan;
+    if (!sc || sc.ocr.runId !== state.ocr.curRun) return;
+    const st = (m && m.status) || '';
+    const pr = (m && typeof m.progress === 'number') ? m.progress : 0;
+    const pct = Math.round(pr * 100);
+    if (st === 'recognizing text') {
+      setOcrStatus('running', (state.ocr.phase === 'number' ? '번호를 찾는 중… ' : '글자를 읽는 중… ') + pct + '%', pr);
+    } else if (st === 'loading language traineddata') {
+      setOcrStatus('running', state.ocr.phase === 'number' ? ('숫자 판독 준비 중… ' + pct + '%') : ('처음 한 번 한글 판독 준비 중… ' + pct + '%'), pr);
+    } else if (st === 'loading tesseract core' || st === 'initializing tesseract' || st === 'initializing api') {
+      setOcrStatus('running', '판독 엔진 준비 중…', 0);
+    }
+  }
+  function isScanRun(runId) {
+    const sc = state.scan;
+    return !!(sc && sc.ocr && sc.ocr.runId === runId && state.ocr.curRun === runId);
+  }
+  function scanUpscaleRegion(src, rx, ry, rw, rh, targetH) {
+    const w = src.width, h = src.height;
+    const sw = Math.max(1, Math.round(w * rw)), sh = Math.max(1, Math.round(h * rh));
+    const c = document.createElement('canvas'); c.width = sw; c.height = sh;
+    const ctx = c.getContext('2d'); ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, sw, sh);
+    ctx.drawImage(src, -Math.round(w * rx), -Math.round(h * ry));
+    const scale = Math.max(1, Math.min(4, targetH / sh));
+    const up = document.createElement('canvas'); up.width = Math.max(1, Math.round(sw * scale)); up.height = Math.max(1, Math.round(sh * scale));
+    const u = up.getContext('2d'); u.imageSmoothingEnabled = true; u.imageSmoothingQuality = 'high';
+    u.fillStyle = '#FFFFFF'; u.fillRect(0, 0, up.width, up.height);
+    u.drawImage(c, 0, 0, up.width, up.height);
+    return up;
+  }
+  function scanCollectWords(data) {
+    const out = [];
+    const push = wo => out.push({ t: String(wo.text || '').trim(), c: wo.confidence || 0, h: (wo.bbox && wo.bbox.y1 != null && wo.bbox.y0 != null) ? (wo.bbox.y1 - wo.bbox.y0) : 0 });
+    if (data && Array.isArray(data.blocks)) {
+      data.blocks.forEach(bl => (bl.paragraphs || []).forEach(pa => (pa.lines || []).forEach(li => (li.words || []).forEach(push))));
+    }
+    if (!out.length && data && Array.isArray(data.words)) data.words.forEach(push);
+    return out;
+  }
+  async function ocrNumberPass(canvas, maxNum) {
+    const eng = await getOcrWorker('eng');
+    const cfgs = [
+      { rx: 0, ry: 0, rw: 0.30, rh: 0.16, th: 320, psm: 7, bonus: 12 },   // 페이지 왼쪽 위 큰 번호
+      { rx: 0, ry: 0, rw: 0.46, rh: 0.20, th: 320, psm: 7, bonus: 10 },
+      { rx: 0.50, ry: 0, rw: 0.50, rh: 0.20, th: 320, psm: 7, bonus: 6 },  // 오른쪽 위 번호
+      { rx: 0, ry: 0, rw: 1.0, rh: 0.24, th: 340, psm: 11, bonus: 0 }      // 상단 전체(드문 배치 대비)
+    ];
+    let best = null;
+    for (let ci = 0; ci < cfgs.length; ci++) {
+      const cfg = cfgs[ci];
+      const up = scanUpscaleRegion(canvas, cfg.rx, cfg.ry, cfg.rw, cfg.rh, cfg.th);
+      let r;
+      try {
+        await eng.setParameters({ tessedit_pageseg_mode: cfg.psm, tessedit_char_whitelist: '' });
+        r = await eng.recognize(up, {}, { blocks: true });
+      } catch (e) { continue; }
+      const words = scanCollectWords(r && r.data);
+      let maxH = 1; words.forEach(w => { if (w.h > maxH) maxH = w.h; });
+      words.forEach(w => {
+        const digits = w.t.replace(/[^0-9]/g, '');
+        if (!digits || digits.length > 3) return;
+        const val = parseInt(digits, 10);
+        if (!(val >= 1 && val <= maxNum)) return;
+        const pure = /^[0-9]+$/.test(w.t);
+        const score = (w.c || 0) + (w.h / maxH) * 25 + cfg.bonus - (pure ? 0 : 18);
+        if (!best || score > best.score) best = { number: String(val), score: score, conf: Math.round(w.c || 0), text: w.t };
+      });
+      if (best && best.score >= 90) break;
+    }
+    return best || { number: '', score: 0, conf: 0, text: '' };
+  }
+  function parseOcrText(raw, kind) {
+    const lines = String(raw || '').split(/\r?\n/).map(s => s.replace(/[ \t]+/g, ' ').trim()).filter(Boolean);
+    const hangulCount = s => (s.match(/[가-힣]/g) || []).length;
+    const minHangul = kind === 'reading' ? 2 : 3;
+    let titleIdx = -1, title = '';
+    for (let i = 0; i < Math.min(lines.length, 3); i++) {
+      const ln = lines[i];
+      if (hangulCount(ln) < 2) continue;
+      if (/^찬송가?\s*\d*\s*장?$/.test(ln) || /^\d+\s*장$/.test(ln)) continue;
+      const first = ln.search(/[가-힣]/);
+      const cand = first >= 0 ? ln.slice(first).trim() : '';
+      if (hangulCount(cand) >= 2 && cand.length <= 40) { titleIdx = i; title = cand; break; }
+    }
+    const bodyLines = lines.filter((ln, i) => i !== titleIdx && hangulCount(ln) >= minHangul);
+    const maxNum = scanKindMax(kind);
+    let num = '';
+    for (let i = 0; i < Math.min(lines.length, 2); i++) {
+      const m = lines[i].match(/(?:^|\s)(\d{1,3})(?=\s|장|번|$)/);
+      if (m) { const v = parseInt(m[1], 10); if (v >= 1 && v <= maxNum) { num = String(v); break; } }
+    }
+    return { lines: lines, title: title, body: bodyLines.join('\n'), number: num };
+  }
+  async function runScanOcr() {
+    const sc = state.scan; if (!sc || !sc.img || sc.saving) return;
+    const runId = ++state.scanRunSeq;
+    sc.ocr.runId = runId; state.ocr.curRun = runId;
+    sc.ocrStale = false;
+    try {
+      if (navigator.onLine === false) {
+        setOcrStatus('offline', '오프라인이라 글자 판독을 건너뛰었어요. 사진만 저장하거나 번호를 직접 입력해 주세요.');
+        return;
+      }
+      setOcrStatus('running', '글자 판독을 준비하고 있어요…', 0);
+      state.ocr.phase = 'prepare';
+      await loadTesseract();
+      if (!isScanRun(runId)) return;
+      await getOcrWorker('kor');
+      if (!isScanRun(runId)) return;
+      // 현재 자르기·회전·스타일 기준의 스캔본 (원본 모드여도 판독용으로는 진하게 보정)
+      const cropped = transformCanvasCrop(sc.img, sc.rot, sc.crop, 1400);
+      const ocrCanvas = sc.mode === 'orig' ? scanPhotoCanvas(cropped, { mode: 'strong', strength: 60 })
+        : scanPhotoCanvas(cropped, { mode: sc.mode, strength: sc.strength });
+      if (!isScanRun(runId)) return;
+      const maxNum = scanKindMax(sc.kind);
+      // 1) 번호 pass (상단 영역, 영어 모델)
+      state.ocr.phase = 'number';
+      setOcrStatus('running', '번호를 찾는 중…', 0);
+      const numPass = await ocrNumberPass(ocrCanvas, maxNum);
+      if (!isScanRun(runId)) return;
+      // 2) 본문 pass (한글 모델)
+      state.ocr.phase = 'text';
+      setOcrStatus('running', '글자를 읽는 중…', 0);
+      const kor = await getOcrWorker('kor');
+      if (!isScanRun(runId)) return;
+      const T = window.Tesseract;
+      await kor.setParameters({ tessedit_pageseg_mode: (T && T.PSM && T.PSM.AUTO) ? T.PSM.AUTO : 3, tessedit_char_whitelist: '' });
+      const r = await kor.recognize(ocrCanvas);
+      if (!isScanRun(runId)) return;
+      const parsed = parseOcrText(r && r.data ? r.data.text : '', sc.kind);
+      const numFound = numPass.number || parsed.number || '';
+      const conf = r && r.data ? Math.round(r.data.confidence || 0) : 0;
+      applyOcrResults(sc, numFound, parsed.title, parsed.body, conf);
+    } catch (e) {
+      if (!isScanRun(runId)) return;
+      const offline = (navigator.onLine === false) || (e && e.message === 'ocr-load');
+      setOcrStatus(offline ? 'offline' : 'error', offline
+        ? '오프라인이라 글자 판독을 건너뛰었어요. 사진만 저장하거나 번호를 직접 입력해 주세요.'
+        : '글자 판독을 할 수 없어요. 사진만 저장하거나 번호를 직접 입력해 주세요.');
+    }
+  }
+  function applyOcrResults(sc, num, title, body, conf) {
+    const numEl = $('#scanNumber'), titleEl = $('#scanTitle'), textEl = $('#scanText');
+    if (!numEl || !titleEl || !textEl) return;
+    // 번호 자동 입력은 “번호를 먼저 치지 않는” 흐름(노트·보관함 바로 올리기)에서만
+    const canSetNum = sc.dest === 'note' || sc.dest === 'library';
+    let numSetByOcr = false;
+    if (!sc.edited.number && num && canSetNum) {
+      numEl.value = num; sc.autoNumber = num; numSetByOcr = true;
+      const sel = $('#scanApply'); if (sel && sc.applyAuto) sel.value = scanDefaultApply(sc);
+    }
+    if (!sc.edited.title && title) { titleEl.value = title; sc.autoTitle = title; }
+    if (!sc.edited.text && body) { textEl.value = body; sc.autoText = body; }
+    const n = numEl.value.trim();
+    const t = titleEl.value.trim();
+    let msg;
+    if (n && (numSetByOcr || !num || num === n)) msg = '자동 인식: 번호 ' + n + (t ? ' · 제목 “' + t + '”' : '') + (conf ? ' (신뢰도 ' + conf + '%)' : '');
+    else if (n && num && num !== n) msg = '판독된 번호 ' + num + (t ? ' · 제목 “' + t + '”' : '') + ' — 입력한 번호 ' + n + ' 유지' + (conf ? ' (신뢰도 ' + conf + '%)' : '');
+    else msg = '번호를 찾지 못했어요. 번호를 직접 입력해 주세요.' + (t ? ' (제목 “' + t + '” 찾음)' : '') + (conf ? ' · 신뢰도 ' + conf + '%' : '');
+    setOcrStatus('done', msg);
+  }
+
+  /* ---------- 저장 ---------- */
+  function applyScanContent(kind, num, apply, title, text) {
+    const isHymn = kind === 'hymn';
+    const store = isHymn ? state.hymns : state.readings;
+    const key = isHymn ? 'lyrics' : 'text';
+    const cur = store[num] || null;
+    const newTitle = title || (cur && cur.title) || '';
+    let newBody;
+    if (apply === 'append' && cur) newBody = [String(cur[key] || '').trim(), text].filter(Boolean).join('\n\n');
+    else newBody = text || (cur ? String(cur[key] || '') : '');
+    store[num] = { number: String(num), title: newTitle, [key]: newBody, example: false, updatedAt: Date.now() };
+    saveJSON(isHymn ? K.hymns : K.readings, store);
+    state.libVersion++;
+  }
+  function flashScanCard(selector, number) {
+    if (!els.viewerBody || !number) return;
+    let card = null;
+    try { card = els.viewerBody.querySelector('.' + selector + '[data-number="' + CSS.escape(String(number)) + '"]'); } catch (e) { card = null; }
+    if (!card) return;
+    card.classList.add('scan-flash');
+    setTimeout(() => { try { card.classList.remove('scan-flash'); } catch (e) {} }, 1900);
+  }
+  async function saveScanModal() {
+    const sc = state.scan; if (!sc || !sc.img || sc.saving) return;
+    const kind = sc.kind, pk = scanKindPk(kind), label = scanKindLabel(kind);
+    const numEl = $('#scanNumber'), titleEl = $('#scanTitle'), textEl = $('#scanText'), applyEl = $('#scanApply');
+    const apply = applyEl ? applyEl.value : 'write';
+    const parsed = parseNumList(numEl ? numEl.value : '');
+    let num = parsed.length ? parsed[0] : '';
+    if (!num && sc.dest === 'photo') num = sc.number;
+    if (!num) { showToast(label + ' 번호를 입력해 주세요'); if (numEl) numEl.focus(); return; }
+    const maxN = scanKindMax(kind);
+    if (parseInt(num, 10) > maxN) { showToast(label + ' 번호는 1~' + maxN + ' 사이로 입력해 주세요'); if (numEl) numEl.focus(); return; }
+    const title = (titleEl ? titleEl.value : '').trim();
+    const text = (textEl ? textEl.value : '').replace(/\r\n/g, '\n').trim();
+    if (apply !== 'photo' && !title && !text) { showToast('판독한 제목·내용이 비어 있어요. 내용을 입력하거나 “사진만 저장”을 선택해 주세요'); return; }
+    sc.saving = true;
+    const saveBtn = $('#scanSaveBtn'); if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '저장 중…'; }
+    const nextQueue = sc.queue.slice();
+    const ctx = { kind: kind, dest: sc.dest, number: sc.number, noteId: sc.noteId, existingPhotoId: sc.existingPhotoId };
+    try {
+      // 1) 최종 스캔본 (자르기·회전 반영, 전체 해상도)
+      const cropped = transformCanvasCrop(sc.img, sc.rot, sc.crop, 1600);
+      let dataUrl = '', origDataUrl = '', origW = 0, origH = 0;
+      if (sc.mode === 'orig') {
+        dataUrl = canvasJpegDataUrl(cropped, 0.82, 1400000);
+      } else {
+        dataUrl = canvasJpegDataUrl(scanPhotoCanvas(cropped, { mode: sc.mode, strength: sc.strength }), 0.82, 900000);
+        const orig = transformCanvasCrop(sc.img, sc.rot, sc.crop, 1280);
+        origDataUrl = canvasJpegDataUrl(orig, 0.75, 700000);
+        origW = orig.width; origH = orig.height;
+      }
+      if (!dataUrl || dataUrl.indexOf('data:image') !== 0) throw new Error('사진을 변환하지 못했습니다');
+      const width = cropped.width, height = cropped.height;
+      const bytes = Math.round(dataUrl.length * 0.75) + (origDataUrl ? Math.round(origDataUrl.length * 0.75) : 0);
+      const extra = { dataUrl: dataUrl, origDataUrl: origDataUrl, width: width, height: height, origWidth: origW || width, origHeight: origH || height, bytes: bytes, scanMode: sc.mode, scanStrength: Math.round(sc.strength) };
+      const viewMode = (sc.mode === 'orig' && !origDataUrl) ? 'orig' : 'scan';
+
+      // 2) 사진 저장 / 갱신
+      let tempPhoto = null;
+      if (sc.dest === 'photo' && sc.existingPhotoId) {
+        const p = getPhotos(pk, sc.number).find(x => x.id === sc.existingPhotoId);
+        if (!p) throw new Error('사진을 찾을 수 없어요');
+        Object.assign(p, extra, { updatedAt: Date.now() });
+        try { await idbPhotoPut(p); } catch (e) { /* 저장 불가 시 화면만 반영 */ }
+        state.photoVersion++;
+        state.ui.photoView[photoViewKey(pk, sc.number)] = viewMode;
+      } else if (sc.dest === 'libform') {
+        tempPhoto = Object.assign({ id: 'tmp_' + uid(), temp: true, kind: pk, number: num, createdAt: Date.now() }, extra);
+      } else {
+        const rec = Object.assign({ id: 'ph_' + uid(), kind: pk, number: String(num), createdAt: Date.now() }, extra);
+        try { await idbPhotoPut(rec); } catch (e) { throw new Error('이 브라우저에서는 사진을 저장할 수 없어요'); }
+        addPhotoToState(rec);
+        state.photoVersion++;
+        state.ui.photoView[photoViewKey(pk, String(num))] = viewMode;
+      }
+
+      // 3) 제목·가사 반영
+      if (apply !== 'photo' && (title || text)) applyScanContent(kind, num, apply, title, text);
+
+      // 4) 다음에 쓸 스캔 설정 기억
+      state.prefs.scanMode = sc.mode; state.prefs.scanStrength = Math.round(sc.strength); state.prefs.photoScan = sc.mode !== 'orig'; savePrefs();
+      const dst = sc.dest;
+
+      if (dst === 'libform') {
+        const draft = state.libDraft;
+        state.libDraft = null;
+        closeModal();
+        const nextDraft = Object.assign({}, draft || {}, {
+          photos: ((draft && draft.photos) ? draft.photos.slice() : []).concat(tempPhoto ? [tempPhoto] : []),
+          num: num
+        });
+        const kindKey = kind === 'hymn' ? 'hymns' : 'readings';
+        openLibForm(kindKey, draft && draft.oldNumber ? draft.oldNumber : null, nextDraft, num);
+        showToast(label + ' ' + num + ' 사진을 추가했습니다');
+        return;
+      }
+      closeModal();
+      if (dst === 'photo') {
+        if (state.lightbox) renderLightbox();
+        if (state.view === 'editor') renderViewer(true);
+        if (state.view === 'library') renderLibrary();
+        updateNav();
+      } else if (dst === 'note') {
+        const note = state.notes.find(n => n.id === ctx.noteId) || curNote();
+        if (note) {
+          const listKey = scanListKey(kind);
+          if (!Array.isArray(note[listKey])) note[listKey] = [];
+          if (!note[listKey].includes(num)) note[listKey].push(num);
+          note[listKey] = Array.from(new Set(note[listKey]));
+          if (note.id === state.currentNoteId) {
+            state.ui.tab = kind === 'hymn' ? 'hymn' : 'reading';
+            state.ui.editingHymn = null; state.ui.editingReading = null;
+            state.ui.addingHymn = false; state.ui.addingReading = false;
+            state.ui.photoMenu = null;
+            if (kind === 'hymn') syncHymnsInput(); else syncReadingsInput();
+            scheduleSave();
+            if (isNarrow()) { state.ui.mobilePane = 'viewer'; updateMobilePane(); }
+            renderViewer(true);
+            const sel = kind === 'hymn' ? 'hymn-card' : 'reading-card';
+            requestAnimationFrame(() => { scrollToCard(sel, num); flashScanCard(sel, num); });
+          } else {
+            saveJSON(K.notes, state.notes);
+          }
+        }
+        updateNav();
+      } else if (dst === 'library') {
+        state.libraryKind = kind === 'hymn' ? 'hymns' : 'readings';
+        if (state.view === 'library') renderLibrary();
+        if (state.view === 'editor') renderViewer(true);
+        updateNav();
+      } else { // card
+        if (state.view === 'editor') renderViewer(true);
+        if (state.view === 'library') renderLibrary();
+        updateNav();
+      }
+      showToast(label + ' ' + num + (apply === 'photo' ? ' 사진을 저장했습니다' : ' 저장 완료'));
+      // 5) 여러 장 고른 경우 다음 사진 이어서
+      if (nextQueue.length) {
+        openScanModal({ kind: kind, dest: ctx.dest, number: ctx.dest === 'photo' ? ctx.number : '', noteId: ctx.noteId, file: nextQueue[0], queue: nextQueue.slice(1) });
+      }
+    } catch (e) {
+      sc.saving = false;
+      const b = $('#scanSaveBtn'); if (b) { b.disabled = false; b.innerHTML = icon('check') + ' 저장'; }
+      showToast(e && e.message ? e.message : '사진을 저장하지 못했습니다');
+    }
+  }
+
+  /* lib 폼에서 스캔 모달로 갔다가 취소했을 때 원래 폼으로 돌아오기 */
+  function restoreLibDraftAfterScanCancel() {
+    const draft = state.libDraft; state.libDraft = null;
+    if (!draft) return;
+    openLibForm(draft.kind, draft.oldNumber || null, draft);
   }
 
   /* ------------------------------------------------------------
@@ -1682,6 +2554,7 @@
     if (dow === 3) return '수요예배';
     if (dow === 4) return '목요예배';
     if (dow === 5) return '금요예배';
+    if (dow === 6) return '토요예배';
     return '특별예배';
   }
 
@@ -2264,7 +3137,9 @@
   function hymnTabHTML(note) {
     const nums = note.hymns || [];
     let html = '<div class="tab-head"><div><div class="eyebrow">찬송가</div><h2 class="pane-title">이 노트의 찬송</h2></div>' +
-      '<button class="btn btn-soft btn-sm" data-action="hymn-add-open">' + icon('plus') + ' 찬송가 추가</button></div>';
+      '<div class="tab-head-actions">' +
+      '<button class="btn btn-primary btn-sm quick-scan-btn" data-action="quick-scan" data-dest="note" data-kind="hymn" title="사진을 찍으면 자르기·스캔·글자 판독으로 번호와 제목을 자동으로 찾아 이 노트에 바로 올립니다">' + icon('camera') + ' 사진으로 찬송가 바로 올리기</button>' +
+      '<button class="btn btn-soft btn-sm" data-action="hymn-add-open">' + icon('plus') + ' 찬송가 추가</button></div></div>';
     if (state.ui.addingHymn) {
       html += '<div class="add-row"><input id="newHymnInput" class="field-control" inputmode="numeric" maxlength="3" placeholder="찬송가 번호 (예: 310)" autocomplete="off" aria-label="추가할 찬송가 번호"><button class="btn btn-primary btn-sm" data-action="hymn-add-submit">추가</button><button class="btn btn-soft btn-sm" data-action="hymn-add-cancel">취소</button></div>';
     }
@@ -2372,7 +3247,9 @@
   function readingTabHTML(note) {
     const nums = note.readings || [];
     let html = '<div class="tab-head"><div><div class="eyebrow">교독문</div><h2 class="pane-title">이 노트의 교독문</h2></div>' +
-      '<button class="btn btn-soft btn-sm" data-action="reading-add-open">' + icon('plus') + ' 교독문 추가</button></div>';
+      '<div class="tab-head-actions">' +
+      '<button class="btn btn-primary btn-sm quick-scan-btn" data-action="quick-scan" data-dest="note" data-kind="reading" title="사진을 찍으면 자르기·스캔·글자 판독으로 번호와 본문을 자동으로 찾아 이 노트에 바로 올립니다">' + icon('camera') + ' 사진으로 교독문 바로 올리기</button>' +
+      '<button class="btn btn-soft btn-sm" data-action="reading-add-open">' + icon('plus') + ' 교독문 추가</button></div></div>';
     if (state.ui.addingReading) {
       html += '<div class="add-row"><input id="newReadingInput" class="field-control" inputmode="numeric" maxlength="3" placeholder="교독문 번호 (예: 13)" autocomplete="off" aria-label="추가할 교독문 번호"><button class="btn btn-primary btn-sm" data-action="reading-add-submit">추가</button><button class="btn btn-soft btn-sm" data-action="reading-add-cancel">취소</button></div>';
     }
@@ -2562,15 +3439,18 @@
     els.libGrid.innerHTML = html;
   }
 
-  function openLibForm(kind, number) {
+  function openLibForm(kind, number, draft, forcedNumber) {
     state.modalKind = 'libform';
     const isHymn = kind === 'hymns';
     const pk = isHymn ? 'hymn' : 'reading';
     const store = isHymn ? state.hymns : state.readings;
     const item = number ? store[number] : null;
     const editing = !!number;
-    state.modalPhotos = number ? getPhotos(pk, number).map(p => Object.assign({}, p)) : [];
-    state.modalDeletedPhotoIds = [];
+    state.modalPhotos = draft ? (draft.photos || []).slice() : (number ? getPhotos(pk, number).map(p => Object.assign({}, p)) : []);
+    state.modalDeletedPhotoIds = draft ? (draft.deleted || []).slice() : [];
+    const dNum = draft ? String(forcedNumber || draft.num || '') : (item ? item.number : (number || ''));
+    const dTitle = draft ? (draft.title || '') : (item ? item.title : '');
+    const dText = draft ? (draft.text || '') : (item ? (isHymn ? item.lyrics : item.text) : '');
     const title = isHymn ? (editing ? '찬송가 편집' : '새 찬송가') : (editing ? '교독문 편집' : '새 교독문');
     const photoSection =
       '<div class="field"><span class="field-label">사진 (선택) · 찍거나 앨범에서 고르기</span>' +
@@ -2578,26 +3458,26 @@
         '<div class="photo-add-controls">' +
           '<button type="button" class="btn btn-soft btn-sm" data-action="photo-pick" data-mode="camera" data-kind="' + pk + '" data-number="">' + icon('camera') + ' 카메라로 찍기</button>' +
           '<button type="button" class="btn btn-ghost btn-sm" data-action="photo-pick" data-mode="gallery" data-kind="' + pk + '" data-number="">' + icon('image') + ' 앨범에서 고르기</button>' +
-          '<p class="fine photo-scan-hint">' + photoScanOptionHTML() + '<span>스캔 문서처럼 자동 보정합니다</span></p>' +
+          '<p class="fine photo-scan-hint"><span>사진을 고르면 자르기·스캔 보정·글자 판독 화면이 먼저 열립니다</span></p>' +
         '</div>' +
       '</div>';
     let fields;
     if (isHymn) {
       fields =
         '<div class="edit-grid">' +
-          '<label class="field"><span class="field-label">번호</span><input class="field-control" id="libNum" inputmode="numeric" maxlength="3" autocomplete="off" value="' + esc(item ? item.number : (number || '')) + '"' + (editing ? ' readonly' : '') + '></label>' +
-          '<label class="field"><span class="field-label">제목</span><input class="field-control" id="libTitleInput" type="text" autocomplete="off" placeholder="찬송가 제목 (선택)" value="' + esc(item ? item.title : '') + '"></label>' +
+          '<label class="field"><span class="field-label">번호</span><input class="field-control" id="libNum" inputmode="numeric" maxlength="3" autocomplete="off" value="' + esc(dNum) + '"' + (editing ? ' readonly' : '') + '></label>' +
+          '<label class="field"><span class="field-label">제목</span><input class="field-control" id="libTitleInput" type="text" autocomplete="off" placeholder="찬송가 제목 (선택)" value="' + esc(dTitle) + '"></label>' +
         '</div>' +
-        '<label class="field"><span class="field-label">가사</span><textarea class="field-control" id="libText" placeholder="찬송가 가사를 붙여 넣으세요.&#10;빈 줄로 절을 구분합니다.">' + esc(item ? item.lyrics : '') + '</textarea></label>' +
+        '<label class="field"><span class="field-label">가사</span><textarea class="field-control" id="libText" placeholder="찬송가 가사를 붙여 넣으세요.&#10;빈 줄로 절을 구분합니다.">' + esc(dText) + '</textarea></label>' +
         photoSection;
     } else {
       fields =
         '<div class="edit-grid">' +
-          '<label class="field"><span class="field-label">번호</span><input class="field-control" id="libNum" inputmode="numeric" maxlength="3" autocomplete="off" value="' + esc(item ? item.number : (number || '')) + '"' + (editing ? ' readonly' : '') + '></label>' +
-          '<label class="field"><span class="field-label">제목</span><input class="field-control" id="libTitleInput" type="text" autocomplete="off" placeholder="예: 시편 23편" value="' + esc(item ? item.title : '') + '"></label>' +
+          '<label class="field"><span class="field-label">번호</span><input class="field-control" id="libNum" inputmode="numeric" maxlength="3" autocomplete="off" value="' + esc(dNum) + '"' + (editing ? ' readonly' : '') + '></label>' +
+          '<label class="field"><span class="field-label">제목</span><input class="field-control" id="libTitleInput" type="text" autocomplete="off" placeholder="예: 시편 23편" value="' + esc(dTitle) + '"></label>' +
         '</div>' +
         '<p class="fine edit-guide">줄마다 <b>인도자:</b> · <b>회중:</b> · <b>모두:</b> 로 시작하면 역할별로 나뉘어 표시됩니다. 표시가 없으면 인도자와 회중이 번갈아 읽습니다.</p>' +
-        '<label class="field"><span class="field-label">본문</span><textarea class="field-control" id="libText" placeholder="인도자: ...&#10;회중: ...&#10;모두: 아멘.">' + esc(item ? item.text : '') + '</textarea></label>' +
+        '<label class="field"><span class="field-label">본문</span><textarea class="field-control" id="libText" placeholder="인도자: ...&#10;회중: ...&#10;모두: 아멘.">' + esc(dText) + '</textarea></label>' +
         photoSection;
     }
     els.modalRoot.innerHTML = '<div class="modal-backdrop"><div class="modal" role="dialog" aria-modal="true" aria-label="' + esc(title) + '">' +
@@ -2621,6 +3501,8 @@
     const temps = (state.modalPhotos || []).filter(p => p.temp);
     temps.forEach(p => {
       const rec = { id: 'ph_' + uid(), kind: kind, number: String(number), dataUrl: p.dataUrl, origDataUrl: p.origDataUrl || '', width: p.width, height: p.height, origWidth: p.origWidth || p.width, origHeight: p.origHeight || p.height, bytes: p.bytes, createdAt: Date.now() };
+      if (p.scanMode) rec.scanMode = p.scanMode;
+      if (typeof p.scanStrength === 'number') rec.scanStrength = p.scanStrength;
       addPhotoToState(rec);
       idbPhotoPut(rec).catch(() => {});
     });
@@ -2700,9 +3582,18 @@
       updateOwnerUI();
     }
     if (state.modalKind === 'libform') { state.modalPhotos = []; state.modalDeletedPhotoIds = []; }
+    const wasScan = state.modalKind === 'scan';
+    const libDraft = wasScan ? state.libDraft : null;
+    if (wasScan) closeScanCleanup();
+    if (state.modalKind === 'scan-chooser') state.modalKind = null;
     els.modalRoot.innerHTML = '';
     state.pendingConfirm = null;
     state.modalKind = null;
+    // lib 폼에서 “사진 찍기”로 스캔 모달을 열었다가 닫은 경우: 원래 작성 중이던 폼으로 돌아감
+    if (wasScan && libDraft) {
+      state.libDraft = null;
+      openLibForm(libDraft.kind, libDraft.oldNumber || null, libDraft);
+    }
   }
 
   function openConfirm(opts) {
@@ -3030,6 +3921,35 @@
         break;
       }
       case 'photo-rotate': rotatePhoto(el.dataset.kind === 'reading' ? 'reading' : 'hymn', String(el.dataset.number || ''), el.dataset.photo); break;
+      case 'photo-edit-open': {
+        const eKind = el.dataset.kind === 'reading' ? 'reading' : 'hymn';
+        const eNum = String(el.dataset.number || '');
+        closeLightbox();
+        openScanModal({ kind: eKind, dest: 'photo', number: eNum, existingPhotoId: el.dataset.photo || '', noteId: state.currentNoteId || '' });
+        break;
+      }
+      case 'quick-scan': {
+        const qDest = el.dataset.dest === 'library' ? 'library' : 'note';
+        const qKind = qDest === 'library' ? scanKindFromLibKind(state.libraryKind) : (el.dataset.kind === 'reading' ? 'reading' : 'hymn');
+        openScanChooser(qKind, qDest);
+        break;
+      }
+      case 'scan-src-pick': {
+        const sKind = el.dataset.kind === 'reading' ? 'reading' : 'hymn';
+        const sDest = el.dataset.dest === 'library' ? 'library' : 'note';
+        state.ui.photoTarget = { kind: sKind, number: '', inModal: false, dest: sDest };
+        state.modalKind = null;
+        els.modalRoot.innerHTML = '';
+        const sInp = el.dataset.mode === 'camera' ? els.photoCameraInput : els.photoGalleryInput;
+        if (sInp) { try { sInp.click(); } catch (e) {} }
+        break;
+      }
+      case 'scan-close': closeModal(); break;
+      case 'scan-rotate': scanRotate(); break;
+      case 'scan-crop-reset': scanCropReset(); break;
+      case 'scan-mode': scanSetMode(el.dataset.mode); break;
+      case 'scan-ocr': runScanOcr(); break;
+      case 'scan-save': saveScanModal(); break;
       case 'photo-delete-ask':
         closeLightbox();
         askDeletePhoto(el.dataset.kind === 'reading' ? 'reading' : 'hymn', String(el.dataset.number || ''), el.dataset.photo);
@@ -3070,6 +3990,20 @@
     }
   }
 
+  function snapshotLibDraft() {
+    const form = $('#libForm');
+    if (!form) return null;
+    return {
+      kind: form.dataset.kind || state.libraryKind,
+      oldNumber: form.dataset.old || '',
+      num: $('#libNum') ? $('#libNum').value : '',
+      title: $('#libTitleInput') ? $('#libTitleInput').value : '',
+      text: $('#libText') ? $('#libText').value : '',
+      photos: (state.modalPhotos || []).slice(),
+      deleted: (state.modalDeletedPhotoIds || []).slice()
+    };
+  }
+
   function pickPhotoSource(el) {
     const kind = el.dataset.kind === 'reading' ? 'reading' : 'hymn';
     const inModal = !!(el.closest && el.closest('#libForm'));
@@ -3079,6 +4013,7 @@
       const parsed = parseNumList(ni ? ni.value : '');
       number = parsed[0] || '';
       if (!number) { showToast('사진을 추가하려면 번호를 먼저 입력해 주세요'); if (ni) ni.focus(); return; }
+      state.libDraft = snapshotLibDraft();
     }
     if (!number) return;
     state.ui.photoTarget = { kind: kind, number: number, inModal: inModal };
@@ -3297,7 +4232,11 @@
     });
     document.addEventListener('mousedown', e => {
       const t = e.target;
-      if (t && t.classList && t.classList.contains('modal-backdrop')) { closeModal(); return; }
+      if (t && t.classList && t.classList.contains('modal-backdrop')) {
+        // 스캔 모달은 자르기 작업이 날아가지 않게 바깥 클릭으로 닫지 않음
+        if (state.modalKind === 'scan') return;
+        closeModal(); return;
+      }
       // 구절 칩·탭·글자 크기 버튼을 눌러도 포커스가 옮겨가지 않게 (iPad 키보드·자동완성 바 유지, v5)
       const pill = t && t.closest ? t.closest(
         '#detectPills .ref-pill, #detectToggle, ' +
@@ -3322,6 +4261,22 @@
         updateQuickPreview();
       } else if (t.id === 'ownerNameInput') {
         updateOwnerPreview();
+      } else if (t.id === 'scanStrength') {
+        const sc = state.scan;
+        if (sc) {
+          sc.strength = clamp(Number(t.value) || 0, 0, 100);
+          const v = $('#scanStrengthVal'); if (v) v.textContent = String(Math.round(sc.strength));
+          scheduleScanPreview();
+        }
+      } else if (t.id === 'scanNumber' || t.id === 'scanTitle' || t.id === 'scanText') {
+        const sc = state.scan;
+        if (sc) {
+          if (t.id === 'scanNumber') {
+            sc.edited.number = true;
+            const sel = $('#scanApply'); if (sel && sc.applyAuto) sel.value = scanDefaultApply(sc);
+          } else if (t.id === 'scanTitle') sc.edited.title = true;
+          else sc.edited.text = true;
+        }
       }
       const draft = state.ui.editDraft;
       if (draft) {
@@ -3336,12 +4291,15 @@
       const t = e.target;
       if (!t) return;
       if (t.matches && t.matches('[data-scan-opt]')) {
-        state.prefs.photoScan = !!t.checked; savePrefs();
+        state.prefs.photoScan = !!t.checked;
+        state.prefs.scanMode = t.checked ? 'strong' : 'orig';
+        savePrefs();
         $$('[data-scan-opt]').forEach(cb => { cb.checked = !!t.checked; });
-        showToast(t.checked ? '사진을 스캔 문서처럼 자동 보정해 추가합니다' : '사진을 원본 그대로 추가합니다');
+        showToast(t.checked ? '사진은 스캔(진하게) 모드로 먼저 열립니다 · 모달에서 바꿀 수 있어요' : '사진은 원본(컬러) 모드로 먼저 열립니다 · 모달에서 바꿀 수 있어요');
         return;
       }
       if (!t.id) return;
+      if (t.id === 'scanApply') { const sc = state.scan; if (sc) sc.applyAuto = false; return; }
       if (t.id === 'fileBackup' && t.files && t.files[0]) { const f = t.files[0]; t.value = ''; handleBackupFile(f); }
       else if (t.id === 'fileBible' && t.files && t.files[0]) { const f = t.files[0]; t.value = ''; handleBibleFile(f); }
       else if (t.id === 'photoCameraInput' || t.id === 'photoGalleryInput') {
@@ -3415,6 +4373,14 @@
       if (kbFocusEl === e.target) kbFocusEl = null;
     });
     document.addEventListener('pointerdown', () => { clearKbFocus(); }, true);
+
+    // --- 스캔 모달 자르기 프레임 드래그 (터치·마우스 공통) ---
+    document.addEventListener('pointerdown', e => {
+      if (state.scan && e.target && e.target.closest && e.target.closest('#scanCrop')) onScanPointerDown(e);
+    });
+    window.addEventListener('resize', () => { if (state.scan) layoutScanCrop(); });
+    if (els.modalRoot) els.modalRoot.addEventListener('scroll', () => { if (state.scan) layoutScanCrop(); }, true);
+    window.addEventListener('orientationchange', () => { setTimeout(() => { if (state.scan) layoutScanCrop(); }, 250); });
 
     // --- persist pending edits on leave ---
     window.addEventListener('pagehide', () => { if (state.view === 'editor') flushSave(); });
