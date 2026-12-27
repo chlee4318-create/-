@@ -95,6 +95,8 @@
   ];
 
   const ICONS = {
+    home: '<path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5H15v-6h-6v6H5.5A1.5 1.5 0 0 1 4 19v-8.5Z"/>',
+    reload: '<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>',
     book: '<path d="M12 6.5C10.2 5.1 7.9 4.5 5 4.5v13c2.9 0 5.2.6 7 2 1.8-1.4 4.1-2 7-2v-13c-2.9 0-5.2.6-7 2Z"/><path d="M12 6.5v13"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4.5 4.5"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
@@ -346,7 +348,7 @@
   function cacheEls() {
     els = {
       app: $('#app'),
-      viewHome: $('#viewHome'), viewLibrary: $('#viewLibrary'), viewEditor: $('#viewEditor'),
+      viewHome: $('#viewHome'), viewDash: $('#viewDash'), viewLibrary: $('#viewLibrary'), viewEditor: $('#viewEditor'),
       homeSearch: $('#homeSearch'), searchClear: $('#searchClear'),
       filterPills: $('#filterPills'), noteGrid: $('#noteGrid'), homeEmpty: $('#homeEmpty'),
       libTitle: $('#libTitle'), libSub: $('#libSub'), libNewBtn: $('#libNewBtn'), libGrid: $('#libGrid'),
@@ -2178,6 +2180,7 @@
     return n ? n + ' 님의 예배노트' : '나의 예배노트';
   }
   function updateOwnerUI() {
+    if (state.view === 'dash' && els.viewDash && els.viewDash.querySelector('.dash-header')) { const ey = els.viewDash.querySelector('.owner-eyebrow span'); if (ey) ey.textContent = ownerDisplayName(); }
     const name = String(state.prefs.ownerName || '').trim();
     const disp = ownerDisplayName();
     if (els.ownerChipName) els.ownerChipName.textContent = disp;
@@ -2310,12 +2313,182 @@
     if (!els.navCountNotes) return;
     $$('.side-nav .nav-item').forEach(b => {
       const n = b.dataset.nav;
-      const active = (state.view === 'home' && n === 'notes') || (state.view === 'library' && n === state.libraryKind);
+      const active = (state.view === 'dash' && n === 'dash') || (state.view === 'home' && n === 'notes') || (state.view === 'library' && n === state.libraryKind);
       b.classList.toggle('active', active);
     });
     els.navCountNotes.textContent = state.notes ? state.notes.length : 0;
-    els.navCountHymns.textContent = state.hymns ? Object.keys(state.hymns).length : 0;
+    els.navCountHymns.textContent = state.hymns ? hymnReadyCount() : 0;
     els.navCountReadings.textContent = state.readings ? Object.keys(state.readings).length : 0;
+  }
+
+
+  /* ------------------------------------------------------------
+     메인 대시보드 — 앱을 열면 가장 먼저 보이는 화면
+     찬송가·교독문 번호를 넣으면 노트 없이 바로 크게 보기
+  ------------------------------------------------------------ */
+  function hymnReadyCount() {
+    let n = 0;
+    for (let i = 1; i <= HYMN_MAX; i++) {
+      const k = String(i);
+      const h = state.hymns[k];
+      if (getPhotos('hymn', k).length || (h && !h.example && (h.lyrics || h.title))) n++;
+    }
+    return n;
+  }
+  function readingNumbersAvailable() {
+    const set = new Set(Object.keys(state.readings).filter(k => /^\d+$/.test(k)));
+    Object.keys(state.photos.reading || {}).forEach(k => { if (getPhotos('reading', k).length) set.add(k); });
+    return Array.from(set).sort((a, b) => Number(a) - Number(b));
+  }
+  function recentList(kind) {
+    const key = kind === 'reading' ? 'recentReadings' : 'recentHymns';
+    return Array.isArray(state.prefs[key]) ? state.prefs[key].filter(n => /^\d{1,3}$/.test(String(n))).map(String) : [];
+  }
+  function pushRecent(kind, num) {
+    const key = kind === 'reading' ? 'recentReadings' : 'recentHymns';
+    state.prefs[key] = [String(num)].concat(recentList(kind).filter(n => n !== String(num))).slice(0, 8);
+    savePrefs();
+  }
+  function dashFindCardHTML(kind) {
+    const isHymn = kind === 'hymn';
+    const label = isHymn ? '찬송가' : '교독문';
+    const recents = recentList(kind);
+    const status = isHymn
+      ? '악보·가사 ' + hymnReadyCount() + ' / ' + HYMN_MAX + '장 준비됨'
+      : '교독문 ' + readingNumbersAvailable().length + '편 준비됨';
+    const readingPicks = !isHymn ? readingNumbersAvailable().slice(0, 40).map(n => {
+      const r = state.readings[n];
+      return '<button type="button" class="dash-chip" data-action="worship-open" data-kind="reading" data-number="' + esc(n) + '"><b>' + esc(n) + '</b>' + (r && r.title ? ' ' + esc(r.title) : '') + '</button>';
+    }).join('') : '';
+    return '<form class="dash-find-card is-' + kind + '" data-kind="' + kind + '" id="dashFind' + (isHymn ? 'Hymn' : 'Reading') + '">' +
+      '<div class="dash-find-head">' +
+        '<span class="dash-find-icon">' + icon(isHymn ? 'music' : 'users') + '</span>' +
+        '<div><h2>' + label + ' 찾기</h2><p class="fine">' + status + '</p></div>' +
+      '</div>' +
+      '<div class="dash-find-row">' +
+        '<input class="dash-find-input" id="dashInput' + (isHymn ? 'Hymn' : 'Reading') + '" inputmode="numeric" pattern="[0-9]*" maxlength="3" autocomplete="off" enterkeyhint="go" placeholder="번호 (예: ' + (isHymn ? '305' : '13') + ')" aria-label="' + label + ' 번호">' +
+        '<button type="submit" class="btn btn-primary dash-find-go">' + icon('arrowRight') + '<span>크게 보기</span></button>' +
+      '</div>' +
+      (recents.length ? '<div class="dash-recent"><span class="fine">최근</span>' + recents.map(n => '<button type="button" class="dash-chip" data-action="worship-open" data-kind="' + kind + '" data-number="' + esc(n) + '">' + esc(n) + '</button>').join('') + '</div>' : '') +
+      (!isHymn && readingPicks ? '<details class="dash-reading-list"><summary>교독문 목록 보기</summary><div class="dash-chips-wrap">' + readingPicks + '</div></details>' : '') +
+    '</form>';
+  }
+  function renderDash() {
+    if (!els.viewDash) return;
+    const recentNotes = state.notes.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 3);
+    els.viewDash.querySelector('.view-inner').innerHTML =
+      '<header class="home-header dash-header">' +
+        '<div class="home-heading">' +
+          '<button class="eyebrow owner-eyebrow" data-action="edit-owner" title="예배노트 주인 이름 바꾸기"><span>' + esc(ownerDisplayName()) + '</span></button>' +
+          '<h1>오늘의 예배</h1>' +
+          '<p>' + esc(fmtDateKR(todayISO())) + '</p>' +
+        '</div>' +
+        '<div class="home-actions">' +
+          '<button class="icon-btn" data-action="app-reload" aria-label="새로고침" title="새로고침">' + icon('reload') + '</button>' +
+          '<button class="icon-btn" data-action="toggle-theme" data-theme-toggle aria-label="테마 전환" title="테마 전환">' + icon(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon') + '</button>' +
+        '</div>' +
+      '</header>' +
+      '<div class="dash-find">' + dashFindCardHTML('hymn') + dashFindCardHTML('reading') + '</div>' +
+      '<div class="dash-quick">' +
+        '<button class="dash-quick-btn" data-action="new-note">' + icon('edit') + '<span>새 설교노트</span></button>' +
+        '<button class="dash-quick-btn" data-action="nav-notes">' + icon('book') + '<span>설교노트 전체</span><em>' + state.notes.length + '</em></button>' +
+        '<button class="dash-quick-btn" data-action="quick-jump">' + icon('search') + '<span>성경 찾기</span></button>' +
+        '<button class="dash-quick-btn" data-action="nav-library" data-kind="hymns">' + icon('music') + '<span>찬송가 보관함</span></button>' +
+        '<button class="dash-quick-btn" data-action="nav-library" data-kind="readings">' + icon('users') + '<span>교독문 보관함</span></button>' +
+      '</div>' +
+      '<section class="dash-notes">' +
+        '<div class="dash-sec-head"><h2>최근 설교노트</h2><button class="btn btn-soft btn-sm" data-action="nav-notes">전체 보기 ' + icon('arrowRight') + '</button></div>' +
+        (recentNotes.length ? '<div class="note-grid">' + recentNotes.map(noteCardHTML).join('') + '</div>'
+          : '<div class="empty-state"><h3>아직 설교노트가 없어요</h3><p>예배가 시작되면 새 설교노트를 열어 보세요.</p></div>') +
+      '</section>';
+    applyTheme();
+  }
+  function dashSubmit(kind) {
+    const inp = $(kind === 'reading' ? '#dashInputReading' : '#dashInputHymn');
+    const num = parseNumList(inp ? inp.value : '')[0] || '';
+    if (!num) { showToast('번호를 입력해 주세요'); if (inp) inp.focus(); return; }
+    if (kind === 'hymn' && Number(num) > HYMN_MAX) { showToast('찬송가는 1~' + HYMN_MAX + '장입니다'); return; }
+    if (inp) inp.value = '';
+    openWorship(kind, num);
+  }
+
+  /* ---------- 크게 보기 (예배 화면) ---------- */
+  function worshipStepTarget(kind, num, dir) {
+    if (kind === 'hymn') {
+      const n = clamp(Number(num) + dir, 1, HYMN_MAX);
+      return n === Number(num) ? '' : String(n);
+    }
+    const list = readingNumbersAvailable();
+    if (!list.length) return '';
+    const cur = Number(num);
+    if (dir > 0) { const nx = list.find(n => Number(n) > cur); return nx || ''; }
+    const pv = list.filter(n => Number(n) < cur); return pv.length ? pv[pv.length - 1] : '';
+  }
+  function openWorship(kind, num) {
+    kind = kind === 'reading' ? 'reading' : 'hymn';
+    num = String(num);
+    state.worship = { kind: kind, number: num, fill: !!(state.worship && state.worship.fill) };
+    pushRecent(kind, num);
+    renderWorship();
+    try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {}
+  }
+  function closeWorship() {
+    state.worship = null;
+    const root = $('#worshipRoot');
+    if (root) root.innerHTML = '';
+    document.documentElement.classList.remove('worship-open');
+    if (state.view === 'dash') renderDash();
+  }
+  function stepWorship(dir) {
+    const w = state.worship; if (!w) return;
+    const nx = worshipStepTarget(w.kind, w.number, dir);
+    if (!nx) { showToast(dir > 0 ? '마지막 번호예요' : '첫 번호예요'); return; }
+    openWorship(w.kind, nx);
+  }
+  function renderWorship() {
+    const w = state.worship; if (!w) return;
+    let root = $('#worshipRoot');
+    if (!root) { root = document.createElement('div'); root.id = 'worshipRoot'; document.body.appendChild(root); }
+    const isHymn = w.kind === 'hymn';
+    const label = isHymn ? '찬송가' : '교독문';
+    const unit = isHymn ? '장' : '번';
+    const num = w.number;
+    const item = isHymn ? state.hymns[num] : state.readings[num];
+    const photos = getPhotos(w.kind, num);
+    const title = item && item.title ? item.title : '';
+    let body = '';
+    if (photos.length) {
+      body += photos.map((p, i) => {
+        const ar = (p.width && p.height) ? (p.width / p.height) : 1.2;
+        return '<img class="worship-img" src="' + p.dataUrl + '" style="--ar:' + ar.toFixed(4) + '" alt="' + label + ' ' + esc(num) + unit + ' ' + (i + 1) + '" data-action="worship-fill" draggable="false">';
+      }).join('');
+    }
+    if (isHymn && item && item.lyrics && !item.example) body += '<div class="worship-text hymn-lyrics">' + renderLyrics(item.lyrics) + '</div>';
+    if (!isHymn && item && item.text) {
+      const roleNames = { leader: '인도자', people: '회중', all: '모두', plain: '' };
+      body += '<div class="worship-text worship-reading">' + parseReadingLines(item.text).map(x =>
+        '<div class="rr-line ' + x.role + '"><span class="rr-role">' + roleNames[x.role] + '</span><p class="rr-text">' + esc(x.text) + '</p></div>').join('') + '</div>';
+    }
+    if (!body) {
+      body = '<div class="worship-empty"><h3>' + label + ' ' + esc(num) + unit + '은 아직 없어요</h3><p>보관함에서 사진을 찍거나 ' + (isHymn ? '가사' : '본문') + '를 넣어 두면 여기서 바로 볼 수 있어요.</p>' +
+        '<button class="btn btn-primary" data-action="worship-fill-empty">' + icon('camera') + ' 사진으로 채우기</button></div>';
+    }
+    const prev = worshipStepTarget(w.kind, num, -1), next = worshipStepTarget(w.kind, num, 1);
+    root.innerHTML = '<div class="worship' + (w.fill ? ' is-fill' : '') + '" role="dialog" aria-modal="true" aria-label="' + label + ' ' + esc(num) + unit + ' 크게 보기">' +
+      '<header class="worship-bar">' +
+        '<button class="btn btn-soft btn-sm" data-action="worship-close">' + icon('chevronLeft') + ' 닫기</button>' +
+        '<button class="icon-btn sm" data-action="worship-home" aria-label="메인화면(홈)으로" title="메인화면">' + icon('home') + '</button>' +
+        '<div class="worship-title"><span class="eyebrow">' + label + '</span><b>' + esc(num) + unit + '</b>' + (title ? '<span class="worship-sub">' + esc(title) + '</span>' : '') + '</div>' +
+        '<form class="worship-jump" id="worshipJump"><input class="field-control" id="worshipJumpInput" inputmode="numeric" pattern="[0-9]*" maxlength="3" autocomplete="off" enterkeyhint="go" placeholder="번호" aria-label="다른 ' + label + ' 번호"><button type="submit" class="btn btn-soft btn-sm">이동</button></form>' +
+        '<div class="worship-steps">' +
+          '<button class="icon-btn" data-action="worship-step" data-dir="-1"' + (prev ? '' : ' disabled') + ' aria-label="이전 ' + label + '" title="이전 (←)">' + icon('chevronLeft') + '</button>' +
+          '<button class="icon-btn" data-action="worship-step" data-dir="1"' + (next ? '' : ' disabled') + ' aria-label="다음 ' + label + '" title="다음 (→)">' + icon('chevronRight') + '</button>' +
+        '</div>' +
+      '</header>' +
+      '<div class="worship-body" id="worshipBody">' + body + '</div>' +
+    '</div>';
+    document.documentElement.classList.add('worship-open');
+    const b = $('#worshipBody'); if (b) b.scrollTop = 0;
   }
 
   function setView(view) {
@@ -2323,10 +2496,12 @@
     els.app.dataset.view = view;
     els.app.classList.toggle('editor-open', view === 'editor');
     els.viewHome.hidden = view !== 'home';
+    if (els.viewDash) els.viewDash.hidden = view !== 'dash';
     els.viewLibrary.hidden = view !== 'library';
     els.viewEditor.hidden = view !== 'editor';
     if (view === 'home') renderHome();
     else if (view === 'library') renderLibrary();
+    else if (view === 'dash') renderDash();
     updateNav();
   }
 
@@ -3130,6 +3305,7 @@
             '<div class="hymn-sub">' + subBits + '</div>' +
           '</div>' +
           '<div class="card-actions">' +
+            '<button class="icon-btn plain sm" data-action="worship-open" data-kind="hymn" data-number="' + esc(num) + '" title="크게 보기" aria-label="찬송가 ' + esc(num) + ' 크게 보기">' + icon('image') + '</button>' +
             '<button class="icon-btn plain sm" data-action="hymn-edit" data-number="' + esc(num) + '" title="가사·사진 편집" aria-label="찬송가 ' + esc(num) + ' 편집">' + icon('edit') + '</button>' +
             '<button class="icon-btn plain sm" data-action="hymn-remove" data-number="' + esc(num) + '" title="이 노트에서 빼기" aria-label="찬송가 ' + esc(num) + ' 빼기">' + icon('x') + '</button>' +
           '</div>' +
@@ -3158,16 +3334,14 @@
 
   function hymnTabHTML(note) {
     const nums = note.hymns || [];
-    let html = '<div class="tab-head"><div><div class="eyebrow">찬송가</div><h2 class="pane-title">이 노트의 찬송</h2></div>' +
-      '<div class="tab-head-actions">' +
-      '<button class="btn btn-primary btn-sm quick-scan-btn" data-action="quick-scan" data-dest="note" data-kind="hymn" title="사진을 찍으면 자르기·스캔·글자 판독으로 번호와 제목을 자동으로 찾아 이 노트에 바로 올립니다">' + icon('camera') + ' 사진으로 찬송가 바로 올리기</button>' +
-      '<button class="btn btn-soft btn-sm" data-action="hymn-add-open">' + icon('plus') + ' 찬송가 추가</button></div></div>';
-    if (state.ui.addingHymn) {
-      html += '<div class="add-row"><input id="newHymnInput" class="field-control" inputmode="numeric" maxlength="3" placeholder="찬송가 번호 (예: 310)" autocomplete="off" aria-label="추가할 찬송가 번호"><button class="btn btn-primary btn-sm" data-action="hymn-add-submit">추가</button><button class="btn btn-soft btn-sm" data-action="hymn-add-cancel">취소</button></div>';
-    }
+    let html = '<div class="tab-find">' +
+      '<input id="newHymnInput" class="field-control tab-find-input" inputmode="numeric" pattern="[0-9]*" maxlength="3" enterkeyhint="go" placeholder="찬송가 번호 입력 (예: 305)" autocomplete="off" aria-label="찬송가 번호">' +
+      '<button class="btn btn-primary btn-sm" data-action="hymn-add-submit">' + icon('plus') + ' 넣기</button>' +
+      '<button class="icon-btn sm" data-action="quick-scan" data-dest="note" data-kind="hymn" title="사진으로 찬송가 바로 올리기" aria-label="사진으로 찬송가 바로 올리기">' + icon('camera') + '</button>' +
+      '</div>';
     if (!nums.length) {
-      if (!state.ui.addingHymn) {
-        html += '<div class="empty-state"><div class="empty-art">' + icon('music') + '</div><h3>아직 연결된 찬송가가 없어요</h3><p>이 노트에 부른 찬송가 번호를 추가하고, 가사를 붙여 넣어 두세요. 찬송가 가사는 직접 입력해 보관합니다.</p><div class="empty-chips"><button class="btn btn-primary btn-sm" data-action="hymn-add-open">' + icon('plus') + ' 찬송가 추가</button></div></div>';
+      {
+        html += '<div class="empty-state"><div class="empty-art">' + icon('music') + '</div><h3>찬송가 번호를 위 칸에 넣어 보세요</h3><p>번호를 넣고 [넣기]를 누르면 악보가 바로 나옵니다. 위쪽 노트의 찬송가 칸에 적어도 됩니다.</p></div>';
       }
       return html;
     }
@@ -3240,6 +3414,7 @@
             '<div class="reading-sub">' + subBits + '</div>' +
           '</div>' +
           '<div class="card-actions">' +
+            '<button class="icon-btn plain sm" data-action="worship-open" data-kind="reading" data-number="' + esc(num) + '" title="크게 보기" aria-label="교독문 ' + esc(num) + ' 크게 보기">' + icon('image') + '</button>' +
             '<button class="icon-btn plain sm" data-action="reading-edit" data-number="' + esc(num) + '" title="본문·사진 편집" aria-label="교독문 ' + esc(num) + ' 편집">' + icon('edit') + '</button>' +
             '<button class="icon-btn plain sm" data-action="reading-remove" data-number="' + esc(num) + '" title="이 노트에서 빼기" aria-label="교독문 ' + esc(num) + ' 빼기">' + icon('x') + '</button>' +
           '</div>' +
@@ -3268,16 +3443,14 @@
 
   function readingTabHTML(note) {
     const nums = note.readings || [];
-    let html = '<div class="tab-head"><div><div class="eyebrow">교독문</div><h2 class="pane-title">이 노트의 교독문</h2></div>' +
-      '<div class="tab-head-actions">' +
-      '<button class="btn btn-primary btn-sm quick-scan-btn" data-action="quick-scan" data-dest="note" data-kind="reading" title="사진을 찍으면 자르기·스캔·글자 판독으로 번호와 본문을 자동으로 찾아 이 노트에 바로 올립니다">' + icon('camera') + ' 사진으로 교독문 바로 올리기</button>' +
-      '<button class="btn btn-soft btn-sm" data-action="reading-add-open">' + icon('plus') + ' 교독문 추가</button></div></div>';
-    if (state.ui.addingReading) {
-      html += '<div class="add-row"><input id="newReadingInput" class="field-control" inputmode="numeric" maxlength="3" placeholder="교독문 번호 (예: 13)" autocomplete="off" aria-label="추가할 교독문 번호"><button class="btn btn-primary btn-sm" data-action="reading-add-submit">추가</button><button class="btn btn-soft btn-sm" data-action="reading-add-cancel">취소</button></div>';
-    }
+    let html = '<div class="tab-find">' +
+      '<input id="newReadingInput" class="field-control tab-find-input" inputmode="numeric" pattern="[0-9]*" maxlength="3" enterkeyhint="go" placeholder="교독문 번호 입력 (예: 13)" autocomplete="off" aria-label="교독문 번호">' +
+      '<button class="btn btn-primary btn-sm" data-action="reading-add-submit">' + icon('plus') + ' 넣기</button>' +
+      '<button class="icon-btn sm" data-action="quick-scan" data-dest="note" data-kind="reading" title="사진으로 교독문 바로 올리기" aria-label="사진으로 교독문 바로 올리기">' + icon('camera') + '</button>' +
+      '</div>';
     if (!nums.length) {
-      if (!state.ui.addingReading) {
-        html += '<div class="empty-state"><div class="empty-art">' + icon('users') + '</div><h3>아직 연결된 교독문이 없어요</h3><p>이 노트에 읽은 교독문 번호를 추가하고, 본문을 붙여 넣어 두세요. 인도자와 회중의 차례가 보기 좋게 나뉩니다.</p><div class="empty-chips"><button class="btn btn-primary btn-sm" data-action="reading-add-open">' + icon('plus') + ' 교독문 추가</button></div></div>';
+      {
+        html += '<div class="empty-state"><div class="empty-art">' + icon('users') + '</div><h3>교독문 번호를 위 칸에 넣어 보세요</h3><p>번호를 넣고 [넣기]를 누르면 본문이 바로 나옵니다.</p></div>';
       }
       return html;
     }
@@ -3295,14 +3468,14 @@
     const nums = parseNumList(input ? input.value : '');
     if (!nums.length) { showToast('찬송가 번호를 숫자로 입력해 주세요'); if (input) input.focus(); return; }
     const num = nums[0];
-    if (note.hymns.includes(num)) { showToast('찬송가 ' + num + '은 이미 연결되어 있어요'); return; }
+    if (input) input.value = '';
+    if (note.hymns.includes(num)) { requestAnimationFrame(() => { scrollToCard('hymn-card', num); flashScanCard('hymn-card', num); }); return; }
     note.hymns.push(num);
     state.ui.addingHymn = false;
-    state.ui.editingHymn = state.hymns[num] ? null : num;
+    state.ui.editingHymn = (state.hymns[num] || getPhotos('hymn', num).length) ? null : num;
     state.ui.editDraft = state.ui.editingHymn ? { kind: 'hymn', number: num, numberInput: num, title: '', body: '' } : null;
     syncHymnsInput(); scheduleSave(); renderViewer(true);
-    requestAnimationFrame(() => scrollToCard('hymn-card', num));
-    showToast('찬송가 ' + num + '을 추가했습니다');
+    requestAnimationFrame(() => { scrollToCard('hymn-card', num); const fi = $('#newHymnInput'); if (fi && !isNarrow()) fi.focus(); });
   }
 
   function saveHymnFromForm(oldNum) {
@@ -3347,14 +3520,14 @@
     const nums = parseNumList(input ? input.value : '');
     if (!nums.length) { showToast('교독문 번호를 숫자로 입력해 주세요'); if (input) input.focus(); return; }
     const num = nums[0];
-    if (note.readings.includes(num)) { showToast('교독문 ' + num + '은 이미 연결되어 있어요'); return; }
+    if (input) input.value = '';
+    if (note.readings.includes(num)) { requestAnimationFrame(() => { scrollToCard('reading-card', num); flashScanCard('reading-card', num); }); return; }
     note.readings.push(num);
     state.ui.addingReading = false;
-    state.ui.editingReading = state.readings[num] ? null : num;
+    state.ui.editingReading = (state.readings[num] || getPhotos('reading', num).length) ? null : num;
     state.ui.editDraft = state.ui.editingReading ? { kind: 'reading', number: num, numberInput: num, title: '', body: '' } : null;
     syncReadingsInput(); scheduleSave(); renderViewer(true);
-    requestAnimationFrame(() => scrollToCard('reading-card', num));
-    showToast('교독문 ' + num + '을 추가했습니다');
+    requestAnimationFrame(() => { scrollToCard('reading-card', num); const fi = $('#newReadingInput'); if (fi && !isNarrow()) fi.focus(); });
   }
 
   function saveReadingFromForm(oldNum) {
@@ -4184,6 +4357,38 @@
       case 'edit-owner': openOwnerModal('edit'); break;
       case 'welcome-skip': skipWelcome(); break;
       case 'nav-notes': goHome(); break;
+      case 'nav-dash':
+        if (state.view === 'editor') flushSave();
+        state.currentNoteId = null;
+        setView('dash'); break;
+      case 'save-now':
+        flushSave();
+        showToast(saveJSON(K.notes, state.notes) ? '저장했습니다 · 이 기기에 보관됨' : '저장하지 못했어요');
+        break;
+      case 'app-reload':
+        if (state.view === 'editor') flushSave();
+        try { sessionStorage.setItem('bmn.reloadView', JSON.stringify({ view: state.view, noteId: state.currentNoteId || '', lib: state.libraryKind })); } catch (e) {}
+        location.reload();
+        break;
+      case 'worship-open': openWorship(el.dataset.kind, el.dataset.number); break;
+      case 'worship-close': closeWorship(); break;
+      case 'worship-home':
+        closeWorship();
+        if (state.view === 'editor') flushSave();
+        state.currentNoteId = null;
+        setView('dash'); break;
+      case 'worship-step': stepWorship(Number(el.dataset.dir) || 1); break;
+      case 'worship-fill':
+        if (state.worship) { state.worship.fill = !state.worship.fill; const wv = $('.worship'); if (wv) wv.classList.toggle('is-fill', state.worship.fill); }
+        break;
+      case 'worship-fill-empty': {
+        const w = state.worship; if (!w) break;
+        closeWorship();
+        state.libraryKind = w.kind === 'reading' ? 'readings' : 'hymns';
+        setView('library');
+        openBoardCell(w.kind, w.number);
+        break;
+      }
       case 'nav-library': openLibrary(el.dataset.kind); break;
       case 'open-backup': openBackupModal(); break;
       case 'new-note': newNote(); break;
@@ -4544,7 +4749,33 @@
   }
 
   function bindEvents() {
+    document.addEventListener('keydown', e => {
+      if (!state.worship) return;
+      const typing = e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeWorship(); }
+      else if (!typing && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); e.stopImmediatePropagation(); stepWorship(e.key === 'ArrowRight' ? 1 : -1); }
+    }, true);
+    let wTouch = null;
+    document.addEventListener('touchstart', e => {
+      if (!state.worship || !e.target.closest || !e.target.closest('#worshipBody') || e.touches.length !== 1) { wTouch = null; return; }
+      wTouch = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
+    }, { passive: true });
+    document.addEventListener('touchend', e => {
+      if (!wTouch || !state.worship || (state.worship && state.worship.fill)) { wTouch = null; return; }
+      const t = e.changedTouches[0]; const dx = t.clientX - wTouch.x, dy = t.clientY - wTouch.y;
+      const quick = Date.now() - wTouch.t < 700;
+      wTouch = null;
+      if (quick && Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6) stepWorship(dx < 0 ? 1 : -1);
+    }, { passive: true });
     document.addEventListener('submit', e => {
+      const fid = e.target && e.target.id;
+      if (fid === 'dashFindHymn' || fid === 'dashFindReading') { e.preventDefault(); dashSubmit(fid === 'dashFindReading' ? 'reading' : 'hymn'); return; }
+      if (fid === 'worshipJump') {
+        e.preventDefault();
+        const wi = $('#worshipJumpInput'); const wn = parseNumList(wi ? wi.value : '')[0] || '';
+        if (state.worship && wn) { if (state.worship.kind === 'hymn' && Number(wn) > HYMN_MAX) { showToast('찬송가는 1~' + HYMN_MAX + '장입니다'); return; } openWorship(state.worship.kind, wn); }
+        return;
+      }
       if (e.target && e.target.id === 'boardJump') { e.preventDefault(); const i = $('#boardJumpInput'); boardJump(i ? i.value : ''); }
     });
     // --- static inputs ---
@@ -4844,13 +5075,21 @@
     updateMobilePane();
     setSaveState('idle');
     bindEvents();
-    setView('home');
+    let restored = false;
+    try {
+      const rv = JSON.parse(sessionStorage.getItem('bmn.reloadView') || 'null');
+      sessionStorage.removeItem('bmn.reloadView');
+      if (rv && rv.view === 'editor' && rv.noteId && state.notes.some(n => n.id === rv.noteId)) { openNote(rv.noteId); restored = true; }
+      else if (rv && rv.view === 'library') { state.libraryKind = rv.lib === 'readings' ? 'readings' : 'hymns'; setView('library'); restored = true; }
+      else if (rv && rv.view === 'home') { setView('home'); restored = true; }
+    } catch (e) {}
+    if (!restored) setView('dash');
     updateOwnerUI();
     registerSW();
 
     if (!state.prefs.ownerPrompted) {
       setTimeout(() => {
-        if (state.view === 'home' && !els.modalRoot.innerHTML.trim()) openOwnerModal('welcome');
+        if ((state.view === 'home' || state.view === 'dash') && !els.modalRoot.innerHTML.trim()) openOwnerModal('welcome');
       }, 420);
     }
 

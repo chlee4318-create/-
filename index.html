@@ -63,7 +63,11 @@
 
       <nav class="side-nav">
         <div class="side-section-label">나의 노트</div>
-        <button class="nav-item active" data-action="nav-notes" data-nav="notes">
+        <button class="nav-item active" data-action="nav-dash" data-nav="dash">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5H15v-6h-6v6H5.5A1.5 1.5 0 0 1 4 19v-8.5Z"/></svg>
+          <span class="nav-label">홈</span>
+        </button>
+        <button class="nav-item" data-action="nav-notes" data-nav="notes">
           <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5C10.2 5.1 7.9 4.5 5 4.5v13c2.9 0 5.2.6 7 2 1.8-1.4 4.1-2 7-2v-13c-2.9 0-5.2.6-7 2Z"/><path d="M12 6.5v13"/></svg>
           <span class="nav-label">설교노트</span>
           <span class="nav-count" id="navCountNotes">0</span>
@@ -99,8 +103,13 @@
     <!-- ================= Content ================= -->
     <div class="content">
 
+      <!-- Dashboard -->
+      <section class="view view-dash" id="viewDash" hidden>
+        <div class="view-inner"></div>
+      </section>
+
       <!-- Home -->
-      <section class="view view-home" id="viewHome">
+      <section class="view view-home" id="viewHome" hidden>
         <div class="view-inner">
           <header class="home-header">
             <div class="home-heading">
@@ -112,6 +121,8 @@
               <p>말씀을 기록하고, 본문을 곁에 두세요.</p>
             </div>
             <div class="home-actions">
+              <button class="icon-btn" data-action="nav-dash" aria-label="메인화면(홈)으로" title="메인화면"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5H15v-6h-6v6H5.5A1.5 1.5 0 0 1 4 19v-8.5Z"/></svg></button>
+              <button class="icon-btn" data-action="app-reload" aria-label="새로고침" title="새로고침"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></svg></button>
               <button class="icon-btn" data-action="toggle-theme" data-theme-toggle aria-label="테마 전환" title="테마 전환"></button>
               <button class="btn btn-ghost" data-action="open-backup" id="btnBackupHome">
                 <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 19.5h16"/></svg>
@@ -150,6 +161,8 @@
               <p id="libSub">나만의 찬송가 가사를 모아 두는 공간입니다.</p>
             </div>
             <div class="home-actions">
+              <button class="icon-btn" data-action="nav-dash" aria-label="메인화면(홈)으로" title="메인화면"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5H15v-6h-6v6H5.5A1.5 1.5 0 0 1 4 19v-8.5Z"/></svg></button>
+              <button class="icon-btn" data-action="app-reload" aria-label="새로고침" title="새로고침"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></svg></button>
               <button class="icon-btn" data-action="toggle-theme" data-theme-toggle aria-label="테마 전환" title="테마 전환"></button>
               <button class="btn btn-ghost" data-action="open-backup">
                 <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 19.5h16"/></svg>
@@ -192,12 +205,15 @@
             <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m11 18-6-6 6-6"/></svg>
             <span>설교노트</span>
           </button>
+          <button class="btn btn-soft btn-sm editor-home" data-action="nav-dash" aria-label="메인화면(홈)으로" title="메인화면"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5H15v-6h-6v6H5.5A1.5 1.5 0 0 1 4 19v-8.5Z"/></svg><span>홈</span></button>
           <div class="editor-crumb">
             <span class="dot"></span>
             <span class="crumb-title" id="crumbTitle"></span>
           </div>
           <div class="editor-actions">
             <span class="save-state" id="saveState" aria-live="polite"></span>
+            <button class="btn btn-primary btn-sm editor-save" data-action="save-now" title="지금 저장 (자동 저장도 됩니다)"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7"/></svg><span>저장</span></button>
+            <button class="icon-btn sm" data-action="app-reload" aria-label="새로고침" title="새로고침"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></svg></button>
             <button class="icon-btn sm" data-action="quick-jump" aria-label="말씀 빠른 이동" title="말씀 빠른 이동 (⌘K)">
               <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2.8 4.8 13.4h6L10 21.2l8.2-10.6h-6L13 2.8Z"/></svg>
             </button>
