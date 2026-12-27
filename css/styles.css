@@ -2482,3 +2482,7 @@ body.resizing * { cursor: col-resize !important; }
   .board-cell { height: 40px; font-size: 13px; }
   .board-jump { flex-basis: 100%; }
 }
+.board-tip { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 14px 18px; border-radius: var(--radius-lg); background: var(--accent-soft); border: 1px solid var(--accent-soft-2); color: var(--text); font-size: 14px; line-height: 1.5; }
+.board-tip .ic { width: 20px; height: 20px; color: var(--accent); flex: none; }
+.board-tip span { flex: 1 1 260px; }
+[data-theme="dark"] .board-tip { background: rgba(156, 187, 169, .12); border-color: rgba(156, 187, 169, .25); }

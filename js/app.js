@@ -787,6 +787,10 @@
     if (!target || !target.kind) return;
     const imgs = Array.from(files || []).filter(f => f && ((f.type && f.type.indexOf('image/') === 0) || (!f.type && /\.(png|jpe?g|webp|gif|heic|heif|bmp)$/i.test(f.name || ''))));
     if (!imgs.length) { showToast('이미지 파일을 선택해 주세요'); return; }
+    if (target.kind !== 'reading' && !target.inModal && !target.lockNumber && imgs.length >= 2 && imgs.every(f => scoreNumberFromName(f.name))) {
+      importScoreFiles(imgs); // 305.JPG처럼 번호 이름 파일 여러 장 → 확인 없이 한 번에 저장
+      return;
+    }
     if (imgs.length > 8) showToast('한 번에 최대 8장까지 추가됩니다');
     const batch = imgs.slice(0, 8);
     const dest = target.inModal ? 'libform' : (target.dest === 'note' || target.dest === 'library' ? target.dest : 'card');
@@ -1065,6 +1069,7 @@
       '<div class="scan-choose-btns">' +
         '<button type="button" class="btn btn-primary" data-action="scan-src-pick" data-mode="camera" data-kind="' + (isReading ? 'reading' : 'hymn') + '" data-dest="' + esc(dest || 'note') + '">' + icon('camera') + ' 카메라로 찍기</button>' +
         '<button type="button" class="btn btn-ghost" data-action="scan-src-pick" data-mode="gallery" data-kind="' + (isReading ? 'reading' : 'hymn') + '" data-dest="' + esc(dest || 'note') + '">' + icon('image') + ' 앨범에서 고르기</button>' +
+        (isReading ? '' : '<button type="button" class="btn btn-soft" data-action="score-import">' + icon('upload') + ' 악보 파일 한꺼번에 (ZIP · 305.JPG 여러 장)</button>') +
       '</div>' +
     '</div></div>';
   }
@@ -3506,6 +3511,7 @@
         '</div>' +
         '<form class="board-jump" id="boardJump"><input class="field-control" id="boardJumpInput" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="번호로 찾기 (예: ' + (pk === 'hymn' ? '305' : '13') + ')" aria-label="' + label + ' 번호로 찾기"><button type="submit" class="btn btn-soft btn-sm">이동</button></form>' +
       '</div>' +
+      (pk === 'hymn' && filled < stdMax ? '<div class="board-tip">' + icon('upload') + '<span>악보 <b>ZIP 파일</b>이나 <b>305.JPG</b>처럼 번호로 된 사진 파일이 있으면 한 번에 넣을 수 있어요. 여러 파일을 한꺼번에 고르세요.</span><button type="button" class="btn btn-primary btn-sm" data-action="score-import">악보 묶음 불러오기</button></div>' : '') +
       '<div class="board-legend">' +
         '<span><i class="lg is-photo"></i>사진 있음</span><span><i class="lg is-text"></i>글만 있음</span><span><i class="lg is-empty"></i>비어 있음</span>' +
         '<span class="fine">빈 번호를 누르면 바로 사진을 찍어 그 번호로 저장합니다.</span>' +

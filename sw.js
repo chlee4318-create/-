@@ -1,5 +1,5 @@
 /* 성경말씀노트 — Service Worker (offline app shell + Bible data) */
-const CACHE = 'bmn-cache-v8';
+const CACHE = 'bmn-cache-v9';
 const CORE = [
   './',
   './index.html',
