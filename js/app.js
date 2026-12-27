@@ -266,7 +266,7 @@
   /* ------------------------------------------------------------
      State
   ------------------------------------------------------------ */
-  const DEFAULT_PREFS = { theme: 'system', noteRatio: 0.46, flipped: false, verseSize: 2, homeFilter: '전체', lastNoteId: null, ownerName: '', ownerPrompted: false, photoScan: true, scanMode: 'strong', scanStrength: 60 };
+  const DEFAULT_PREFS = { theme: 'system', noteRatio: 0.46, flipped: false, verseSize: 2, homeFilter: '전체', lastNoteId: null, ownerName: '', ownerPrompted: false, photoScan: true, scanMode: 'strong', scanStrength: 60, libView: 'board' };
 
   const state = {
     notes: loadJSON(K.notes, null),
@@ -782,7 +782,8 @@
       number: target.number ? String(target.number) : '',
       noteId: state.currentNoteId || '',
       file: batch[0],
-      queue: batch.slice(1)
+      queue: batch.slice(1),
+      lockNumber: !!target.lockNumber
     });
   }
 
@@ -921,7 +922,7 @@
   function scanKindFromLibKind(libKind) { return libKind === 'readings' ? 'reading' : 'hymn'; }
   function scanDefaultApply(sc) {
     // 번호가 이미 정해진 곳(카드 사진 추가·기존 사진 재보정·보관함 폼)의 기본값은 "사진만 저장" — 기존 내용을 건드리지 않음
-    if (sc.dest !== 'note' && sc.dest !== 'library') return 'photo';
+    if (sc.lockNumber || (sc.dest !== 'note' && sc.dest !== 'library')) return 'photo';
     const numEl = document.getElementById('scanNumber');
     const liveNum = numEl ? (parseNumList(numEl.value)[0] || '') : '';
     const num = liveNum || (sc.number ? String(sc.number) : '');
@@ -1082,7 +1083,8 @@
       ocr: { status: 'loading', msg: '', progress: 0, runId: runId },
       autoNumber: '', autoTitle: '', autoText: '',
       edited: { number: false, title: false, text: false },
-      applyAuto: true, ocrStale: false, saving: false
+      applyAuto: true, ocrStale: false, saving: false,
+      lockNumber: !!opts.lockNumber && !!opts.number
     };
     if (opts.existingPhotoId) {
       const p = getPhotos(pk, sc.number).find(x => x.id === opts.existingPhotoId);
@@ -1465,7 +1467,7 @@
     const numEl = $('#scanNumber'), titleEl = $('#scanTitle'), textEl = $('#scanText');
     if (!numEl || !titleEl || !textEl) return;
     // 번호 자동 입력은 “번호를 먼저 치지 않는” 흐름(노트·보관함 바로 올리기)에서만
-    const canSetNum = sc.dest === 'note' || sc.dest === 'library';
+    const canSetNum = !sc.lockNumber && (sc.dest === 'note' || sc.dest === 'library');
     let numSetByOcr = false;
     if (!sc.edited.number && num && canSetNum) {
       numEl.value = num; sc.autoNumber = num; numSetByOcr = true;
@@ -1521,7 +1523,7 @@
     sc.saving = true;
     const saveBtn = $('#scanSaveBtn'); if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '저장 중…'; }
     const nextQueue = sc.queue.slice();
-    const ctx = { kind: kind, dest: sc.dest, number: sc.number, noteId: sc.noteId, existingPhotoId: sc.existingPhotoId };
+    const ctx = { kind: kind, dest: sc.dest, number: sc.number, noteId: sc.noteId, existingPhotoId: sc.existingPhotoId, lockNumber: sc.lockNumber };
     try {
       // 1) 최종 스캔본 (자르기·회전 반영, 전체 해상도)
       const cropped = transformCanvasCrop(sc.img, sc.rot, sc.crop, 1600);
@@ -1621,7 +1623,7 @@
       showToast(label + ' ' + num + (apply === 'photo' ? ' 사진을 저장했습니다' : ' 저장 완료'));
       // 5) 여러 장 고른 경우 다음 사진 이어서
       if (nextQueue.length) {
-        openScanModal({ kind: kind, dest: ctx.dest, number: ctx.dest === 'photo' ? ctx.number : '', noteId: ctx.noteId, file: nextQueue[0], queue: nextQueue.slice(1) });
+        openScanModal({ kind: kind, dest: ctx.dest, number: (ctx.dest === 'photo' || ctx.lockNumber) ? ctx.number : '', lockNumber: ctx.lockNumber, noteId: ctx.noteId, file: nextQueue[0], queue: nextQueue.slice(1) });
       }
     } catch (e) {
       sc.saving = false;
@@ -3394,6 +3396,8 @@
     els.libNewBtn.querySelector('span').textContent = isHymn ? '새 찬송가' : '새 교독문';
     $$('.lib-tab').forEach(b => b.classList.toggle('active', b.dataset.kind === kind));
 
+    $$('.lib-view-tab').forEach(b => b.classList.toggle('active', b.dataset.view === (state.prefs.libView === 'cards' ? 'cards' : 'board')));
+    if (state.prefs.libView !== 'cards') { els.libGrid.innerHTML = libBoardHTML(kind); return; }
     const store = isHymn ? state.hymns : state.readings;
     const photoNums = Object.keys(state.photos[pk] || {}).filter(n => !store[n] && getPhotos(pk, n).length);
     const items = Object.values(store).concat(photoNums.map(n => ({ number: n, title: '', photoOnly: true })))
@@ -3437,6 +3441,140 @@
     html += '<button class="lib-card add-card note-card" data-action="lib-new" style="align-items:center;justify-content:center;gap:10px;border-style:dashed;background:transparent;box-shadow:none;cursor:pointer">' +
       '<span class="add-card-icon">' + icon('plus') + '</span><span class="add-card-title">' + (isHymn ? '새 찬송가 추가' : '새 교독문 추가') + '</span></button>';
     els.libGrid.innerHTML = html;
+  }
+
+
+  /* ------------------------------------------------------------
+     번호판 — 1~645(찬송가) / 1~137(교독문) 채움 현황
+  ------------------------------------------------------------ */
+  const BOARD_READING_STD = 137;
+  function boardStatus(pk, num) {
+    const store = pk === 'hymn' ? state.hymns : state.readings;
+    const item = store[num];
+    const hasPhoto = getPhotos(pk, num).length > 0;
+    const hasText = !!(item && !item.example && ((pk === 'hymn' ? item.lyrics : item.text) || item.title));
+    if (hasPhoto) return 'photo';
+    if (hasText) return 'text';
+    if (item && item.example) return 'example';
+    return 'empty';
+  }
+  function boardNumbers(pk) {
+    const max = pk === 'hymn' ? HYMN_MAX : BOARD_READING_STD;
+    const list = [];
+    for (let i = 1; i <= max; i++) list.push(String(i));
+    if (pk === 'reading') {
+      const extra = new Set(Object.keys(state.readings).concat(Object.keys(state.photos.reading || {}).filter(n => getPhotos('reading', n).length)));
+      Array.from(extra).filter(n => /^\d+$/.test(n) && Number(n) > max).sort((a, b) => Number(a) - Number(b)).forEach(n => list.push(n));
+    }
+    return list;
+  }
+  function libBoardHTML(kind) {
+    const pk = kind === 'readings' ? 'reading' : 'hymn';
+    const label = pk === 'hymn' ? '찬송가' : '교독문';
+    const unit = pk === 'hymn' ? '장' : '번';
+    const nums = boardNumbers(pk);
+    const stdMax = pk === 'hymn' ? HYMN_MAX : BOARD_READING_STD;
+    let filled = 0, photoCnt = 0;
+    const cells = nums.map(n => {
+      const st = boardStatus(pk, n);
+      if (Number(n) <= stdMax && (st === 'photo' || st === 'text')) filled++;
+      if (st === 'photo') photoCnt++;
+      const stLabel = st === 'photo' ? '사진 있음' : st === 'text' ? '글만 있음' : st === 'example' ? '예시' : '비어 있음';
+      return '<button type="button" class="board-cell is-' + st + '" data-action="board-cell" data-number="' + esc(n) + '" data-status="' + st + '" aria-label="' + label + ' ' + esc(n) + unit + ' · ' + stLabel + '">' + esc(n) + '</button>';
+    }).join('');
+    const pct = Math.round(filled / stdMax * 1000) / 10;
+    return '<div class="board-wrap">' +
+      '<div class="board-head">' +
+        '<div class="board-progress">' +
+          '<div class="board-count"><b>' + filled + '</b><span> / ' + stdMax + unit + ' 채움</span><span class="fine"> · ' + pct + '%</span></div>' +
+          '<div class="board-bar" role="progressbar" aria-valuemin="0" aria-valuemax="' + stdMax + '" aria-valuenow="' + filled + '"><i style="width:' + Math.min(100, pct) + '%"></i></div>' +
+        '</div>' +
+        '<form class="board-jump" id="boardJump"><input class="field-control" id="boardJumpInput" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="번호로 찾기 (예: ' + (pk === 'hymn' ? '305' : '13') + ')" aria-label="' + label + ' 번호로 찾기"><button type="submit" class="btn btn-soft btn-sm">이동</button></form>' +
+      '</div>' +
+      '<div class="board-legend">' +
+        '<span><i class="lg is-photo"></i>사진 있음</span><span><i class="lg is-text"></i>글만 있음</span><span><i class="lg is-empty"></i>비어 있음</span>' +
+        '<span class="fine">빈 번호를 누르면 바로 사진을 찍어 그 번호로 저장합니다.</span>' +
+      '</div>' +
+      '<div class="board-grid" role="list">' + cells + '</div>' +
+    '</div>';
+  }
+  function openBoardCell(pk, num) {
+    const kindKey = pk === 'hymn' ? 'hymns' : 'readings';
+    const st = boardStatus(pk, num);
+    if (st === 'photo' || st === 'text' || st === 'example') { openLibForm(kindKey, num); return; }
+    const label = pk === 'hymn' ? '찬송가' : '교독문';
+    const unit = pk === 'hymn' ? '장' : '번';
+    state.modalKind = 'board-chooser';
+    els.modalRoot.innerHTML = '<div class="modal-backdrop"><div class="modal modal-sm scan-chooser" role="dialog" aria-modal="true" aria-label="' + label + ' ' + esc(num) + unit + ' 채우기">' +
+      '<div class="modal-head"><div><div class="eyebrow">' + label + '</div><h2 class="modal-title">' + label + ' ' + esc(num) + unit + ' 채우기</h2></div>' +
+      '<button type="button" class="icon-btn plain sm" data-action="modal-close" aria-label="닫기">' + icon('x') + '</button></div>' +
+      '<p class="modal-desc" style="margin-bottom:16px">' + label + '책의 ' + esc(num) + unit + ' 쪽을 찍으면 번호를 다시 입력하지 않아도 ' + esc(num) + unit + '으로 저장됩니다. 여러 쪽이면 앨범에서 여러 장을 고르세요.</p>' +
+      '<div class="scan-choose-btns">' +
+        '<button type="button" class="btn btn-primary" data-action="board-pick" data-mode="camera" data-kind="' + pk + '" data-number="' + esc(num) + '">' + icon('camera') + ' 카메라로 찍기</button>' +
+        '<button type="button" class="btn btn-ghost" data-action="board-pick" data-mode="gallery" data-kind="' + pk + '" data-number="' + esc(num) + '">' + icon('image') + ' 앨범에서 고르기</button>' +
+        '<button type="button" class="btn btn-soft" data-action="board-type" data-kind="' + pk + '" data-number="' + esc(num) + '">' + icon('edit') + ' ' + (pk === 'hymn' ? '가사' : '본문') + ' 직접 입력</button>' +
+      '</div>' +
+    '</div></div>';
+  }
+  function boardJump(value) {
+    const num = parseNumList(value)[0] || '';
+    const cell = num ? document.querySelector('.board-cell[data-number="' + num + '"]') : null;
+    if (!cell) { showToast('번호판에 없는 번호예요'); return; }
+    cell.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    cell.classList.remove('flash'); void cell.offsetWidth; cell.classList.add('flash');
+    cell.focus({ preventScroll: true });
+  }
+
+  /* ------------------------------------------------------------
+     꾸러미 — 찬송가·교독문(사진 포함)을 파일 하나로 주고받기
+  ------------------------------------------------------------ */
+  const PHOTO_DATA_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+  function exportPack(pk) {
+    const isHymn = pk === 'hymn';
+    const label = isHymn ? '찬송가' : '교독문';
+    const store = isHymn ? state.hymns : state.readings;
+    const entries = {};
+    Object.keys(store).forEach(k => { const v = store[k]; if (v && !v.example) entries[k] = v; });
+    const photos = [];
+    Object.keys(state.photos[pk] || {}).forEach(n => getPhotos(pk, n).forEach(p => { if (!p.temp && p.dataUrl) photos.push(p); }));
+    if (!Object.keys(entries).length && !photos.length) { showToast('내보낼 ' + label + '가 아직 없어요'); return; }
+    const head = { app: '성경말씀노트', type: 'pack', version: 1, kind: pk, exportedAt: new Date().toISOString(), owner: String(state.prefs.ownerName || '').trim(), notes: [] };
+    head[isHymn ? 'hymns' : 'readings'] = entries;
+    const headJson = JSON.stringify(head);
+    const parts = [headJson.slice(0, -1) + ',"photos":['];
+    photos.forEach((p, i) => {
+      const rec = { id: p.id, kind: pk, number: String(p.number), dataUrl: p.dataUrl, width: p.width, height: p.height, bytes: Math.round(p.dataUrl.length * 0.75), scanMode: p.scanMode, scanStrength: p.scanStrength, createdAt: p.createdAt };
+      parts.push((i ? ',' : '') + JSON.stringify(rec));
+    });
+    parts.push(']}');
+    try {
+      const blob = new Blob(parts, { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = '성경말씀노트-' + label + '꾸러미-' + todayISO() + '.json';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      showToast(label + ' 꾸러미를 내보냈습니다 (사진 ' + photos.length + '장 · ' + (blob.size / 1048576).toFixed(1) + 'MB)');
+    } catch (e) { showToast('내보내지 못했습니다'); }
+  }
+  function cleanImportPhotos(list) {
+    if (!Array.isArray(list)) return [];
+    return list.filter(p => p && (p.kind === 'hymn' || p.kind === 'reading') && /^\d{1,3}$/.test(String(p.number)) && typeof p.dataUrl === 'string' && PHOTO_DATA_RE.test(p.dataUrl))
+      .map(p => ({
+        id: (typeof p.id === 'string' && /^[\w-]{1,40}$/.test(p.id)) ? p.id : 'ph_' + uid(),
+        kind: p.kind, number: String(Number(p.number)), dataUrl: p.dataUrl,
+        origDataUrl: (typeof p.origDataUrl === 'string' && PHOTO_DATA_RE.test(p.origDataUrl)) ? p.origDataUrl : '',
+        width: Number(p.width) || 0, height: Number(p.height) || 0,
+        origWidth: Number(p.origWidth || p.width) || 0, origHeight: Number(p.origHeight || p.height) || 0,
+        bytes: Math.round(p.dataUrl.length * 0.75),
+        scanMode: (p.scanMode === 'soft' || p.scanMode === 'orig' || p.scanMode === 'strong') ? p.scanMode : 'strong',
+        scanStrength: typeof p.scanStrength === 'number' ? p.scanStrength : 60,
+        createdAt: Number(p.createdAt) || Date.now()
+      }));
+  }
+  function photoAlreadyHave(rec) {
+    const list = getPhotos(rec.kind, rec.number);
+    return list.some(p => p.id === rec.id || p.dataUrl === rec.dataUrl);
   }
 
   function openLibForm(kind, number, draft, forcedNumber) {
@@ -3636,6 +3774,16 @@
       '</section>' +
 
       '<section class="modal-sec">' +
+        '<h3>' + icon('users') + ' 찬송가·교독문 꾸러미 나누기</h3>' +
+        '<p>한 분이 찍어 둔 찬송가·교독문 <b>사진과 글</b>을 파일 하나로 내보내 다른 분께 보낼 수 있어요(에어드롭·카카오톡·메일). 받은 분은 아래 <b>JSON 가져오기</b>로 열면 됩니다. 이미 있는 번호의 글은 덮어쓰지 않고, 같은 사진은 두 번 들어가지 않습니다.</p>' +
+        '<p class="fine">찬송가 사진 ' + photoTotal('hymn') + '장 · 교독문 사진 ' + photoTotal('reading') + '장이 이 기기에 있어요. 사진 1장은 대략 0.2~0.4MB입니다.</p>' +
+        '<div class="modal-actions">' +
+          '<button class="btn btn-primary btn-sm" data-action="export-pack" data-kind="hymn">' + icon('download') + ' 찬송가 꾸러미 내보내기</button>' +
+          '<button class="btn btn-ghost btn-sm" data-action="export-pack" data-kind="reading">' + icon('download') + ' 교독문 꾸러미 내보내기</button>' +
+        '</div>' +
+      '</section>' +
+
+      '<section class="modal-sec">' +
         '<h3>' + icon('book') + ' 성경 데이터</h3>' +
         '<p>현재 <b>' + esc(meta.translation || '개역한글판 (1961)') + '</b> · ' + meta.books + '권 · ' + Number(meta.chapters).toLocaleString('ko-KR') + '장 · ' + Number(meta.verses).toLocaleString('ko-KR') + '절 ' +
           (state.bibleSource === 'bundled' ? '<span class="tag">기본 내장</span>' : '<span class="tag gold">가져온 성경</span>') + '</p>' +
@@ -3649,13 +3797,17 @@
 
       '<section class="modal-sec">' +
         '<h3>' + icon('info') + ' 안내</h3>' +
-        '<p>모든 노트와 보관함은 이 브라우저(기기)에만 저장됩니다. 찬송가·교독문 사진은 이 기기의 IndexedDB에만 압축 저장되며 서버로 전송되지 않습니다(JSON 백업에는 포함되지 않아요). 다른 기기로 옮기거나 브라우저 데이터를 지우기 전에는 꼭 JSON으로 백업해 두세요.</p>' +
+        '<p>모든 노트와 보관함은 이 브라우저(기기)에만 저장됩니다. 찬송가·교독문 사진은 이 기기의 IndexedDB에만 압축 저장되며 서버로 전송되지 않습니다(노트 JSON 백업에는 포함되지 않고, 꾸러미에 담겨요). 다른 기기로 옮기거나 브라우저 데이터를 지우기 전에는 꼭 JSON으로 백업해 두세요.</p>' +
       '</section>' +
       '<input type="file" id="fileBackup" accept="application/json,.json" hidden>' +
       '<input type="file" id="fileBible" accept="application/json,.json" hidden>' +
     '</div></div>';
     const form = els.modalRoot.querySelector('.modal');
     if (form) form.focus && form.focus();
+  }
+
+  function photoTotal(pk) {
+    return Object.keys(state.photos[pk] || {}).reduce((a, n) => a + getPhotos(pk, n).length, 0);
   }
 
   function exportAll() {
@@ -3679,30 +3831,42 @@
       const text = await file.text();
       let data;
       try { data = JSON.parse(text); } catch (e) { throw new Error('JSON 파일을 읽을 수 없습니다.'); }
-      if (!data || !Array.isArray(data.notes)) throw new Error('성경말씀노트 백업 파일이 아닙니다.');
-      const impNotes = data.notes.filter(n => n && n.id).map(normalizeNote);
+      const isPack = !!(data && data.type === 'pack');
+      if (!data || (!Array.isArray(data.notes) && !isPack)) throw new Error('성경말씀노트 백업 파일이 아닙니다.');
+      const impNotes = (Array.isArray(data.notes) ? data.notes : []).filter(n => n && n.id).map(normalizeNote);
+      const impPhotos = cleanImportPhotos(data.photos).filter(p => !photoAlreadyHave(p));
       const impHymns = (data.hymns && typeof data.hymns === 'object' && !Array.isArray(data.hymns)) ? data.hymns : {};
       const impReadings = (data.readings && typeof data.readings === 'object' && !Array.isArray(data.readings)) ? data.readings : {};
       openConfirm({
-        title: '백업 파일을 가져올까요?',
-        message: '노트 ' + impNotes.length + '개 · 찬송가 ' + Object.keys(impHymns).length + '개 · 교독문 ' + Object.keys(impReadings).length + '개를 가져옵니다. 기존 데이터에 합쳐지며 같은 노트는 덮어씁니다.',
+        title: isPack ? ((data.owner ? String(data.owner).slice(0, 20) + ' 님의 ' : '') + (data.kind === 'reading' ? '교독문' : '찬송가') + ' 꾸러미를 가져올까요?') : '백업 파일을 가져올까요?',
+        message: isPack
+          ? ('찬송가 ' + Object.keys(impHymns).length + '개 · 교독문 ' + Object.keys(impReadings).length + '개 · 새 사진 ' + impPhotos.length + '장을 가져옵니다. 내가 이미 적어 둔 번호의 글은 그대로 둡니다.')
+          : ('노트 ' + impNotes.length + '개 · 찬송가 ' + Object.keys(impHymns).length + '개 · 교독문 ' + Object.keys(impReadings).length + '개' + (impPhotos.length ? ' · 사진 ' + impPhotos.length + '장' : '') + '를 가져옵니다. 기존 데이터에 합쳐지며 같은 노트는 덮어씁니다.'),
         confirmText: '가져오기',
-        onConfirm: () => {
+        onConfirm: async () => {
           const map = new Map(state.notes.map(n => [n.id, n]));
           impNotes.forEach(n => map.set(n.id, n));
           state.notes = Array.from(map.values());
+          const keepMine = (store, k, field) => isPack && store[k] && !store[k].example && (store[k][field] || store[k].title);
           Object.keys(impHymns).forEach(k => {
             const v = impHymns[k];
+            if (keepMine(state.hymns, k, 'lyrics')) return;
             if (typeof v === 'string') state.hymns[k] = { number: k, title: '', lyrics: v, example: false, updatedAt: Date.now() };
             else if (v && typeof v === 'object') state.hymns[k] = Object.assign({ number: k, title: '', lyrics: v.lyrics || (v.text || ''), example: !!v.example }, v, { number: k });
           });
           Object.keys(impReadings).forEach(k => {
             const v = impReadings[k];
+            if (keepMine(state.readings, k, 'text')) return;
             if (typeof v === 'string') state.readings[k] = { number: k, title: '', text: v, example: false, updatedAt: Date.now() };
             else if (v && typeof v === 'object') state.readings[k] = Object.assign({ number: k, title: '', text: v.text || (v.lyrics || ''), example: !!v.example }, v, { number: k });
           });
           saveJSON(K.notes, state.notes); saveJSON(K.hymns, state.hymns); saveJSON(K.readings, state.readings);
           state.libVersion++;
+          let savedPhotos = 0;
+          for (const rec of impPhotos) {
+            try { await idbPhotoPut(rec); addPhotoToState(rec); savedPhotos++; } catch (e) { /* 저장 공간 부족 등 */ }
+          }
+          if (savedPhotos) state.photoVersion++;
           updateNav();
           if (state.view === 'home') renderHome();
           else if (state.view === 'library') renderLibrary();
@@ -3716,7 +3880,7 @@
             state.ui.prevScriptureKeys = new Set(scanRefs(n.scripture || '', { allowWhole: true, requireBoundary: false }).map(r => r.key));
             renderDetectBar(); renderViewer(true);
           }
-          showToast('백업을 가져왔습니다');
+          showToast((isPack ? '꾸러미를' : '백업을') + ' 가져왔습니다' + (impPhotos.length ? ' (사진 ' + savedPhotos + '장)' : ''));
         }
       });
     } catch (err) {
@@ -3969,6 +4133,29 @@
       case 'lib-switch':
         state.libraryKind = el.dataset.kind === 'readings' ? 'readings' : 'hymns';
         renderLibrary(); updateNav(); break;
+      case 'lib-view':
+        state.prefs.libView = el.dataset.view === 'cards' ? 'cards' : 'board'; savePrefs();
+        renderLibrary(); break;
+      case 'board-cell': openBoardCell(state.libraryKind === 'readings' ? 'reading' : 'hymn', String(el.dataset.number || '')); break;
+      case 'board-pick': {
+        const bKind = el.dataset.kind === 'reading' ? 'reading' : 'hymn';
+        const bNum = String(el.dataset.number || '');
+        if (!bNum) break;
+        state.ui.photoTarget = { kind: bKind, number: bNum, inModal: false, dest: 'library', lockNumber: true };
+        state.modalKind = null;
+        els.modalRoot.innerHTML = '';
+        const bInp = el.dataset.mode === 'camera' ? els.photoCameraInput : els.photoGalleryInput;
+        if (bInp) { try { bInp.click(); } catch (e) {} }
+        break;
+      }
+      case 'board-type': {
+        const tKind = el.dataset.kind === 'reading' ? 'readings' : 'hymns';
+        const tNum = String(el.dataset.number || '');
+        closeModal();
+        openLibForm(tKind, null, { kind: tKind, num: tNum, title: '', text: '', photos: [], deleted: [] }, tNum);
+        break;
+      }
+      case 'export-pack': exportPack(el.dataset.kind === 'reading' ? 'reading' : 'hymn'); break;
       case 'lib-new': openLibForm(state.libraryKind, null); break;
       case 'lib-edit': openLibForm(el.dataset.kind === 'readings' ? 'readings' : 'hymns', el.dataset.number); break;
       case 'lib-delete-ask': askDeleteLib(el.dataset.kind === 'readings' ? 'readings' : 'hymns', el.dataset.number); break;
@@ -4164,6 +4351,9 @@
   }
 
   function bindEvents() {
+    document.addEventListener('submit', e => {
+      if (e.target && e.target.id === 'boardJump') { e.preventDefault(); const i = $('#boardJumpInput'); boardJump(i ? i.value : ''); }
+    });
     // --- static inputs ---
     els.homeSearch.addEventListener('input', () => {
       state.search = els.homeSearch.value;

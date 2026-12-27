@@ -70,6 +70,12 @@ iPad 가로 화면에 최적화되어 있으며, 갤럭시 Z 폴드(펼침/접�
 - 사진은 JSON 백업 파일에 포함되지 않습니다(기기별 저장).
 - (참고) 실제 iPad Safari 카메라 연동·터치 드래그 자르기는 실기기에서 확인이 필요한 부분입니다.
 
+### 보관함 번호판 · 꾸러미 나누기 (v7)
+- **번호판**: 보관함을 열면 찬송가 1~645장(교독문 1~137번, 보조 번호 901·902 포함)이 번호 칸으로 펼쳐집니다. 진한 칸 = 사진 있음, 테두리 칸 = 글만 있음, 빈 칸 = 아직 없음. 위쪽에 `N / 645장 채움` 진행 막대와 `번호로 찾기`가 있습니다. `번호판 / 카드` 버튼으로 예전 카드 보기와 오갈 수 있습니다(선택은 기억됨, `prefs.libView`).
+- **빈 번호를 누르면** `카메라로 찍기 / 앨범에서 고르기 / 가사(본문) 직접 입력`이 뜨고, 찍은 사진은 번호를 다시 입력하지 않아도 그 번호로 저장됩니다(글자 판독이 다른 번호를 읽어도 덮어쓰지 않음, 기본값 `사진만 저장`). 채워진 번호를 누르면 편집 창이 열립니다.
+- **꾸러미 나누기**: `백업·가져오기 → 찬송가(교독문) 꾸러미 내보내기`로 이 기기의 찬송가·교독문 글과 **사진(스캔본)**을 JSON 파일 하나로 내보냅니다. 에어드롭·카카오톡·메일로 보내고, 받은 분은 `JSON 가져오기`로 열면 됩니다. 이미 적어 둔 번호의 글은 덮어쓰지 않고, 같은 사진은 다시 들어가지 않습니다. 세 분이 나눠 찍고 서로 꾸러미를 주고받으면 한 번만 찍어도 됩니다.
+- 꾸러미에는 원본 사진(`origDataUrl`)은 빼고 스캔본만 담아 크기를 줄였습니다(사진 1장 약 0.2~0.4MB). 받은 기기에서는 다시 자르기·재보정은 스캔본 기준으로 합니다.
+
 ### 보관함
 - **찬송가 보관함 / 교독문 보관함**: 번호·제목·내용을 직접 등록·편집·삭제. 노트에서는 번호로 불러옵니다.
 - 저작권이 있는 찬송가 가사/현대 교독문 본문은 포함하지 않았습니다.
@@ -172,7 +178,7 @@ bible-note-app/
 | `bmn.notes.v1` | 설교노트 배열 |
 | `bmn.hymns.v1` | 찬송가 보관함 `{ "310": { number, title, lyrics, example } }` |
 | `bmn.readings.v1` | 교독문 보관함 `{ "15": { number, title, text, example } }` |
-| `bmn.prefs.v1` | 테마, 분할 비율, 좌우 전환, 글자 크기, 필터, 예배노트 주인(`ownerName`, `ownerPrompted`), 기본 스캔 스타일(`scanMode`: strong·soft·orig, `scanStrength`) |
+| `bmn.prefs.v1` | 테마, 분할 비율, 좌우 전환, 글자 크기, 필터, 예배노트 주인(`ownerName`, `ownerPrompted`), 기본 스캔 스타일(`scanMode`: strong·soft·orig, `scanStrength`), 보관함 보기(`libView`: board·cards) |
 | IndexedDB `bmn-db` › `kv` › `customBible` | 사용자가 가져온 성경 JSON |
 | IndexedDB `bmn-db` › `photos` | 찬송가·교독문 사진 `{ id, kind: 'hymn'\|'reading', number, dataUrl(스캔본), origDataUrl(원본), width, height, origWidth, origHeight, bytes, scanMode, scanStrength, createdAt }` |
 
