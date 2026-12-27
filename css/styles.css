@@ -2381,7 +2381,7 @@ body.resizing * { cursor: col-resize !important; }
 /* ---------- v6: 사진 스캔 · 자르기 · 글자 판독(OCR) 모달 ---------- */
 .tab-head-actions { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; justify-content: flex-end; }
 .quick-scan-btn .ic { width: 14px; height: 14px; }
-.lib-scan-btn .ic { width: 16px; height: 16px; }
+.lib-scan-btn .ic, .lib-score-btn .ic { width: 16px; height: 16px; }
 .modal.scan-modal { width: min(1060px, 100%); max-height: min(94dvh, 920px); padding: 20px 22px 18px; overflow-y: auto; }
 .scan-modal-head { margin-bottom: 12px; }
 .scan-modal-head .modal-title { font-size: 22px; margin-top: 4px; }
@@ -2445,8 +2445,8 @@ body.resizing * { cursor: col-resize !important; }
   .modal.scan-modal { padding: 14px 12px 14px; border-radius: 18px; }
   .scan-seg { margin-left: 0; }
   .scan-fields { grid-template-columns: 92px 1fr; }
-  .lib-scan-btn span { display: none; }
-  .lib-scan-btn { padding: 0 12px; }
+  .lib-scan-btn span, .lib-score-btn span { display: none; }
+  .lib-scan-btn, .lib-score-btn { padding: 0 12px; }
   .tab-head-actions { width: 100%; justify-content: flex-start; }
   .tab-head-actions .btn { flex: 1 1 auto; justify-content: center; }
 }

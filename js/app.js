@@ -240,6 +240,20 @@
       } catch (e) { db.close(); reject(e); }
     });
   }
+  async function idbPhotoPutMany(recs) {
+    if (!recs.length) return;
+    const db = await idbOpen();
+    return new Promise((resolve, reject) => {
+      try {
+        const tx = db.transaction('photos', 'readwrite');
+        const st = tx.objectStore('photos');
+        recs.forEach(r => st.put(r));
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+        tx.onabort = () => { db.close(); reject(tx.error || new Error('abort')); };
+      } catch (e) { db.close(); reject(e); }
+    });
+  }
   async function idbPhotoDelete(id) {
     const db = await idbOpen();
     return new Promise((resolve, reject) => {
@@ -698,6 +712,7 @@
   function photoCSSScan(p, view) { return view === 'scan' && p && !p.origDataUrl; }
   function photoViewToggleHTML(kind, number, photos, extraCls) {
     if (!photos || !photos.length) return '';
+    if (photos.every(p => p.source === 'score')) return '';
     const view = photoViewMode(kind, number, photos);
     const btn = (v, label, title) => '<button type="button" class="' + (view === v ? 'active' : '') + '" data-action="photo-view" data-view="' + v + '" data-kind="' + kind + '" data-number="' + esc(number) + '" aria-pressed="' + (view === v) + '" title="' + title + '">' + label + '</button>';
     return '<div class="photo-view-toggle' + (extraCls ? ' ' + extraCls : '') + '" role="group" aria-label="사진 보정 보기">' +
@@ -3526,6 +3541,164 @@
   }
 
   /* ------------------------------------------------------------
+     악보 묶음 불러오기 — ZIP 또는 이미지 여러 장 → 이 기기 IndexedDB에만 저장
+     파일 이름의 번호(예: 305.JPG)로 찬송가 번호를 정합니다. 서버로 보내지 않습니다.
+  ------------------------------------------------------------ */
+  function scoreNumberFromName(name) {
+    const base = String(name || '').split(/[\\/]/).pop();
+    if (!/\.(jpe?g|png|webp)$/i.test(base)) return '';
+    const m = base.match(/^\s*(\d{1,3})(?!\d)/) || base.match(/(\d{1,3})\s*장/);
+    if (!m) return '';
+    const n = parseInt(m[1], 10);
+    return (n >= 1 && n <= HYMN_MAX) ? String(n) : '';
+  }
+  function scoreMime(name) {
+    return /\.png$/i.test(name) ? 'image/png' : /\.webp$/i.test(name) ? 'image/webp' : 'image/jpeg';
+  }
+  async function unzipImageEntries(file) {
+    const buf = await file.arrayBuffer();
+    const dv = new DataView(buf);
+    const len = buf.byteLength;
+    let eocd = -1;
+    for (let i = len - 22; i >= Math.max(0, len - 65557); i--) { if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; } }
+    if (eocd < 0) throw new Error('ZIP 파일을 읽을 수 없어요');
+    const count = dv.getUint16(eocd + 10, true);
+    let off = dv.getUint32(eocd + 16, true);
+    const out = [];
+    const latin = new TextDecoder('latin1');
+    for (let k = 0; k < count; k++) {
+      if (off + 46 > len || dv.getUint32(off, true) !== 0x02014b50) break;
+      const method = dv.getUint16(off + 10, true);
+      const csize = dv.getUint32(off + 20, true);
+      const nlen = dv.getUint16(off + 28, true), xlen = dv.getUint16(off + 30, true), clen = dv.getUint16(off + 32, true);
+      const lho = dv.getUint32(off + 42, true);
+      const name = latin.decode(new Uint8Array(buf, off + 46, nlen));
+      off += 46 + nlen + xlen + clen;
+      const num = scoreNumberFromName(name);
+      if (!num) continue;
+      if (lho + 30 > len || dv.getUint32(lho, true) !== 0x04034b50) continue;
+      const start = lho + 30 + dv.getUint16(lho + 26, true) + dv.getUint16(lho + 28, true);
+      if (start + csize > len) continue;
+      out.push({ name: name, number: num, method: method, data: new Uint8Array(buf, start, csize) });
+    }
+    return out;
+  }
+  async function zipEntryBlob(ent) {
+    const type = scoreMime(ent.name);
+    if (ent.method === 0) return new Blob([ent.data], { type: type });
+    if (ent.method !== 8) throw new Error('지원하지 않는 압축 방식');
+    if (typeof DecompressionStream === 'undefined') throw new Error('이 브라우저는 ZIP 풀기를 지원하지 않아요. 압축을 푼 사진 파일을 골라 주세요.');
+    const raw = await new Response(new Blob([ent.data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+    return new Blob([raw], { type: type });
+  }
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = () => reject(r.error); r.readAsDataURL(blob); });
+  }
+  function scoreProgressHTML(done, total, msg) {
+    const pct = total ? Math.round(done / total * 100) : 0;
+    return '<div class="modal-backdrop"><div class="modal modal-sm" role="dialog" aria-modal="true" aria-label="악보 불러오는 중">' +
+      '<div class="modal-head"><div><div class="eyebrow">Hymn Scores</div><h2 class="modal-title">악보 불러오는 중</h2></div></div>' +
+      '<p class="modal-desc">' + esc(msg || '') + '</p>' +
+      '<div class="board-bar" style="margin:14px 0 6px"><i style="width:' + pct + '%"></i></div>' +
+      '<p class="fine">' + done + ' / ' + total + '장 · 이 기기에만 저장됩니다</p>' +
+    '</div></div>';
+  }
+  async function importScoreFiles(files) {
+    files = Array.from(files || []);
+    if (!files.length) return;
+    state.modalKind = 'score-import';
+    els.modalRoot.innerHTML = scoreProgressHTML(0, 0, '파일을 살펴보고 있어요…');
+    const items = [];
+    const failed = [];
+    for (const f of files) {
+      if (/\.zip$/i.test(f.name || '') || f.type === 'application/zip' || f.type === 'application/x-zip-compressed') {
+        try { (await unzipImageEntries(f)).forEach(ent => items.push({ name: ent.name, number: ent.number, getBlob: () => zipEntryBlob(ent) })); }
+        catch (e) { failed.push(f.name + ': ' + (e && e.message ? e.message : '읽기 실패')); }
+      } else {
+        const num = scoreNumberFromName(f.name);
+        if (num) items.push({ name: f.name, number: num, getBlob: () => Promise.resolve(f) });
+      }
+    }
+    if (!items.length) {
+      closeModal();
+      showToast(failed[0] || '번호로 된 악보 사진(예: 305.JPG)을 찾지 못했어요');
+      return;
+    }
+    const byNum = new Map(); items.forEach(it => byNum.set(it.number, it));
+    const list = Array.from(byNum.values()).sort((a, b) => Number(a.number) - Number(b.number));
+    let done = 0, saved = 0, batch = [];
+    const flush = async () => {
+      if (!batch.length) return;
+      await idbPhotoPutMany(batch);
+      batch.forEach(rec => {
+        const cur = state.photos.hymn[rec.number] || [];
+        state.photos.hymn[rec.number] = cur.filter(p => p.id !== rec.id).concat(rec);
+      });
+      saved += batch.length; batch = [];
+    };
+    try {
+      for (const it of list) {
+        try {
+          const blob = await it.getBlob();
+          const dataUrl = await blobToDataUrl(blob);
+          let w = 0, h = 0;
+          const img = await loadImageFromDataUrl(dataUrl);
+          w = img.naturalWidth || img.width; h = img.naturalHeight || img.height;
+          if (!w || !h) throw new Error('그림 파일이 아님');
+          batch.push({ id: 'score_hymn_' + it.number, kind: 'hymn', number: it.number, source: 'score', dataUrl: dataUrl, origDataUrl: '', width: w, height: h, origWidth: w, origHeight: h, bytes: blob.size, scanMode: 'orig', scanStrength: 0, createdAt: Date.now() });
+        } catch (e) { failed.push(it.name); }
+        done++;
+        if (batch.length >= 20) await flush();
+        if (done % 5 === 0 || done === list.length) els.modalRoot.innerHTML = scoreProgressHTML(done, list.length, '찬송가 ' + it.number + '장 저장 중…');
+      }
+      await flush();
+    } catch (e) {
+      closeModal();
+      state.photoVersion++;
+      if (state.view === 'library') renderLibrary();
+      if (state.view === 'editor') renderViewer(true);
+      showToast('저장 공간이 부족해 ' + saved + '장까지만 저장했어요');
+      return;
+    }
+    state.photoVersion++;
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+    const missing = [];
+    for (let i = 1; i <= HYMN_MAX; i++) if (!getPhotos('hymn', String(i)).length) missing.push(i);
+    const ranges = [];
+    missing.forEach(n => { const r = ranges[ranges.length - 1]; if (r && r[1] === n - 1) r[1] = n; else ranges.push([n, n]); });
+    const missTxt = ranges.slice(0, 6).map(r => r[0] === r[1] ? r[0] + '장' : r[0] + '~' + r[1] + '장').join(', ') + (ranges.length > 6 ? ' 외' : '');
+    openConfirm({
+      title: '악보 ' + saved + '장을 저장했어요',
+      message: '이 기기에만 저장되었습니다. 노트의 찬송가 칸에 번호를 적으면 악보가 바로 나옵니다.' +
+        (missing.length ? ' 아직 없는 번호: ' + missTxt + '.' : ' 645장 모두 있어요.') +
+        (failed.length ? ' 읽지 못한 파일 ' + failed.length + '개.' : ''),
+      confirmText: '확인', cancelText: '닫기',
+      onConfirm: () => {}
+    });
+    if (state.view === 'library') renderLibrary();
+    if (state.view === 'editor') renderViewer(true);
+    updateNav();
+  }
+  function scoreTotal() {
+    return Object.keys(state.photos.hymn || {}).filter(n => getPhotos('hymn', n).some(p => p.source === 'score')).length;
+  }
+  async function deleteAllScores() {
+    const ids = [];
+    Object.keys(state.photos.hymn || {}).forEach(n => {
+      const list = getPhotos('hymn', n);
+      list.filter(p => p.source === 'score').forEach(p => ids.push(p.id));
+      const rest = list.filter(p => p.source !== 'score');
+      if (rest.length) state.photos.hymn[n] = rest; else delete state.photos.hymn[n];
+    });
+    for (const id of ids) { try { await idbPhotoDelete(id); } catch (e) {} }
+    state.photoVersion++;
+    if (state.view === 'library') renderLibrary();
+    if (state.view === 'editor') renderViewer(true);
+    updateNav();
+    showToast('악보 ' + ids.length + '장을 지웠어요');
+  }
+
+  /* ------------------------------------------------------------
      꾸러미 — 찬송가·교독문(사진 포함)을 파일 하나로 주고받기
   ------------------------------------------------------------ */
   const PHOTO_DATA_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
@@ -3536,7 +3709,7 @@
     const entries = {};
     Object.keys(store).forEach(k => { const v = store[k]; if (v && !v.example) entries[k] = v; });
     const photos = [];
-    Object.keys(state.photos[pk] || {}).forEach(n => getPhotos(pk, n).forEach(p => { if (!p.temp && p.dataUrl) photos.push(p); }));
+    Object.keys(state.photos[pk] || {}).forEach(n => getPhotos(pk, n).forEach(p => { if (!p.temp && p.dataUrl && p.source !== 'score') photos.push(p); }));
     if (!Object.keys(entries).length && !photos.length) { showToast('내보낼 ' + label + '가 아직 없어요'); return; }
     const head = { app: '성경말씀노트', type: 'pack', version: 1, kind: pk, exportedAt: new Date().toISOString(), owner: String(state.prefs.ownerName || '').trim(), notes: [] };
     head[isHymn ? 'hymns' : 'readings'] = entries;
@@ -3774,8 +3947,18 @@
       '</section>' +
 
       '<section class="modal-sec">' +
+        '<h3>' + icon('music') + ' 찬송가 악보 묶음</h3>' +
+        '<p>가지고 계신 악보 압축 파일(<b>ZIP</b>)이나 사진 파일을 이 기기로 불러옵니다. 파일 이름의 번호(예: <code>305.JPG</code>)로 찬송가 번호가 정해지고, <b>이 기기 안에만</b> 저장됩니다(인터넷·GitHub로 보내지 않음).</p>' +
+        '<p class="fine">지금 이 기기에 악보 ' + scoreTotal() + '장이 있어요. ZIP 여러 개를 한 번에 골라도 됩니다.</p>' +
+        '<div class="modal-actions">' +
+          '<button class="btn btn-primary btn-sm" data-action="score-import">' + icon('upload') + ' 악보 묶음 불러오기</button>' +
+          (scoreTotal() ? '<button class="btn btn-soft btn-sm" data-action="score-delete-ask">' + icon('trash') + ' 불러온 악보 모두 지우기</button>' : '') +
+        '</div>' +
+      '</section>' +
+
+      '<section class="modal-sec">' +
         '<h3>' + icon('users') + ' 찬송가·교독문 꾸러미 나누기</h3>' +
-        '<p>한 분이 찍어 둔 찬송가·교독문 <b>사진과 글</b>을 파일 하나로 내보내 다른 분께 보낼 수 있어요(에어드롭·카카오톡·메일). 받은 분은 아래 <b>JSON 가져오기</b>로 열면 됩니다. 이미 있는 번호의 글은 덮어쓰지 않고, 같은 사진은 두 번 들어가지 않습니다.</p>' +
+        '<p>한 분이 직접 찍어 둔 찬송가·교독문 <b>사진과 글</b>을 파일 하나로 내보내 다른 분께 보낼 수 있어요(에어드롭·카카오톡·메일). 받은 분은 아래 <b>JSON 가져오기</b>로 열면 됩니다. 이미 있는 번호의 글은 덮어쓰지 않고, 같은 사진은 두 번 들어가지 않습니다. 불러온 악보 묶음은 꾸러미에 넣지 않으니 각자 ZIP으로 불러오세요.</p>' +
         '<p class="fine">찬송가 사진 ' + photoTotal('hymn') + '장 · 교독문 사진 ' + photoTotal('reading') + '장이 이 기기에 있어요. 사진 1장은 대략 0.2~0.4MB입니다.</p>' +
         '<div class="modal-actions">' +
           '<button class="btn btn-primary btn-sm" data-action="export-pack" data-kind="hymn">' + icon('download') + ' 찬송가 꾸러미 내보내기</button>' +
@@ -4155,6 +4338,10 @@
         openLibForm(tKind, null, { kind: tKind, num: tNum, title: '', text: '', photos: [], deleted: [] }, tNum);
         break;
       }
+      case 'score-import': { const f = $('#scoreFileInput'); if (f) f.click(); break; }
+      case 'score-delete-ask':
+        openConfirm({ title: '불러온 악보를 모두 지울까요?', message: '이 기기에 불러온 악보 ' + scoreTotal() + '장을 지웁니다. 직접 찍은 사진과 가사는 그대로 남습니다.', confirmText: '모두 지우기', danger: true, onConfirm: () => { deleteAllScores(); } });
+        break;
       case 'export-pack': exportPack(el.dataset.kind === 'reading' ? 'reading' : 'hymn'); break;
       case 'lib-new': openLibForm(state.libraryKind, null); break;
       case 'lib-edit': openLibForm(el.dataset.kind === 'readings' ? 'readings' : 'hymns', el.dataset.number); break;
@@ -4490,6 +4677,7 @@
       }
       if (!t.id) return;
       if (t.id === 'scanApply') { const sc = state.scan; if (sc) sc.applyAuto = false; return; }
+      if (t.id === 'scoreFileInput' && t.files && t.files.length) { const fs = Array.from(t.files); t.value = ''; closeModal(); importScoreFiles(fs); return; }
       if (t.id === 'fileBackup' && t.files && t.files[0]) { const f = t.files[0]; t.value = ''; handleBackupFile(f); }
       else if (t.id === 'fileBible' && t.files && t.files[0]) { const f = t.files[0]; t.value = ''; handleBibleFile(f); }
       else if (t.id === 'photoCameraInput' || t.id === 'photoGalleryInput') {
