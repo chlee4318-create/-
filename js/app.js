@@ -1071,7 +1071,7 @@
       '<div class="scan-choose-btns">' +
         '<button type="button" class="btn btn-primary" data-action="scan-src-pick" data-mode="camera" data-kind="' + (isReading ? 'reading' : 'hymn') + '" data-dest="' + esc(dest || 'note') + '">' + icon('camera') + ' 카메라로 찍기</button>' +
         '<button type="button" class="btn btn-ghost" data-action="scan-src-pick" data-mode="gallery" data-kind="' + (isReading ? 'reading' : 'hymn') + '" data-dest="' + esc(dest || 'note') + '">' + icon('image') + ' 앨범에서 고르기</button>' +
-        (isReading ? '' : '<button type="button" class="btn btn-soft" data-action="score-import">' + icon('upload') + ' 악보 파일 한꺼번에 (ZIP · 305.JPG 여러 장)</button>') +
+        (isReading ? '' : '<button type="button" class="btn btn-soft" data-action="lyrics-import">' + icon('upload') + ' 가사 파일로 한꺼번에 넣기</button>') +
       '</div>' +
     '</div></div>';
   }
@@ -2353,9 +2353,12 @@
     const isHymn = kind === 'hymn';
     const label = isHymn ? '찬송가' : '교독문';
     const recents = recentList(kind);
+    const lyricN = lyricsCount();
     const status = isHymn
-      ? '악보·가사 ' + hymnReadyCount() + ' / ' + HYMN_MAX + '장 준비됨'
+      ? '가사 ' + lyricN + ' / ' + HYMN_MAX + '장 준비됨'
       : '교독문 ' + readingNumbersAvailable().length + '편 준비됨';
+    const q = state.dashQuery && state.dashQuery.kind === kind ? state.dashQuery.q : '';
+    const results = q ? dashSearch(kind, q) : null;
     const readingPicks = !isHymn ? readingNumbersAvailable().slice(0, 40).map(n => {
       const r = state.readings[n];
       return '<button type="button" class="dash-chip" data-action="worship-open" data-kind="reading" data-number="' + esc(n) + '"><b>' + esc(n) + '</b>' + (r && r.title ? ' ' + esc(r.title) : '') + '</button>';
@@ -2366,9 +2369,11 @@
         '<div><h2>' + label + ' 찾기</h2><p class="fine">' + status + '</p></div>' +
       '</div>' +
       '<div class="dash-find-row">' +
-        '<input class="dash-find-input" id="dashInput' + (isHymn ? 'Hymn' : 'Reading') + '" inputmode="numeric" pattern="[0-9]*" maxlength="3" autocomplete="off" enterkeyhint="go" placeholder="번호 (예: ' + (isHymn ? '305' : '13') + ')" aria-label="' + label + ' 번호">' +
+        '<input class="dash-find-input" id="dashInput' + (isHymn ? 'Hymn' : 'Reading') + '" type="search" maxlength="40" autocomplete="off" enterkeyhint="go" value="' + esc(q) + '" placeholder="' + (isHymn ? '번호 또는 가사' : '번호 또는 제목') + '" aria-label="' + label + ' 번호 또는 ' + (isHymn ? '가사' : '제목') + '">' +
         '<button type="submit" class="btn btn-primary dash-find-go">' + icon('arrowRight') + '<span>크게 보기</span></button>' +
       '</div>' +
+      (results ? dashResultsHTML(kind, q, results) : '') +
+      (isHymn && lyricN < HYMN_MAX ? '<div class="dash-import"><span>' + (lyricN ? '가사가 아직 ' + (HYMN_MAX - lyricN) + '장 비어 있어요.' : '가사 자료 파일을 한 번 불러오면 645장 가사가 이 기기에 들어옵니다.') + '</span><button type="button" class="btn btn-soft btn-sm" data-action="lyrics-import">' + icon('upload') + ' 가사 파일 불러오기</button></div>' : '') +
       (recents.length ? '<div class="dash-recent"><span class="fine">최근</span>' + recents.map(n => '<button type="button" class="dash-chip" data-action="worship-open" data-kind="' + kind + '" data-number="' + esc(n) + '">' + esc(n) + '</button>').join('') + '</div>' : '') +
       (!isHymn && readingPicks ? '<details class="dash-reading-list"><summary>교독문 목록 보기</summary><div class="dash-chips-wrap">' + readingPicks + '</div></details>' : '') +
     '</form>';
@@ -2403,10 +2408,69 @@
       '</section>';
     applyTheme();
   }
+  function lyricsCount() {
+    let n = 0;
+    for (let i = 1; i <= HYMN_MAX; i++) { const h = state.hymns[String(i)]; if (h && !h.example && h.lyrics) n++; }
+    return n;
+  }
+  function normSearch(t) { return String(t || '').replace(/[\s.,!?·'"“”‘’()\-~]/g, '').replace(/\d+절|후렴|아멘/g, '').toLowerCase(); }
+  function dashSearch(kind, q) {
+    const nq = normSearch(q);
+    if (!nq) return [];
+    const out = [];
+    if (kind === 'hymn') {
+      for (let i = 1; i <= HYMN_MAX; i++) {
+        const h = state.hymns[String(i)]; if (!h || h.example) continue;
+        const inTitle = normSearch(h.title).includes(nq);
+        let line = '';
+        if (!inTitle) {
+          line = String(h.lyrics || '').split('\n').find(l => normSearch(l).includes(nq)) || '';
+          if (!line && !normSearch(h.lyrics).includes(nq)) continue;
+        }
+        out.push({ n: String(i), title: h.title || ('찬송가 ' + i), line: line, rank: inTitle ? 0 : 1 });
+      }
+    } else {
+      readingNumbersAvailable().forEach(n => {
+        const r = state.readings[n]; if (!r) return;
+        const inTitle = normSearch(r.title).includes(nq);
+        let line = '';
+        if (!inTitle) {
+          line = String(r.text || '').split('\n').find(l => normSearch(l).includes(nq)) || '';
+          if (!line) return;
+          line = line.replace(/^[가-힣]+\s*[:：]\s*/, '');
+        }
+        out.push({ n: n, title: r.title || ('교독문 ' + n), line: line, rank: inTitle ? 0 : 1 });
+      });
+    }
+    out.sort((a, b) => a.rank - b.rank || Number(a.n) - Number(b.n));
+    return out;
+  }
+  function dashResultsHTML(kind, q, results) {
+    const unit = kind === 'hymn' ? '장' : '번';
+    const shown = results.slice(0, 30);
+    return '<div class="dash-results">' +
+      '<div class="dash-results-head"><span>"' + esc(q) + '" 찾은 결과 <b>' + results.length + '</b>개' + (results.length > shown.length ? ' (앞의 ' + shown.length + '개)' : '') + '</span>' +
+      '<button type="button" class="btn btn-soft btn-sm" data-action="dash-search-clear" data-kind="' + kind + '">지우기</button></div>' +
+      (shown.length ? shown.map(r =>
+        '<button type="button" class="dash-result" data-action="worship-open" data-kind="' + kind + '" data-number="' + esc(r.n) + '">' +
+          '<b class="dash-result-num">' + esc(r.n) + unit + '</b>' +
+          '<span class="dash-result-text"><span class="dash-result-title">' + esc(r.title) + '</span>' + (r.line ? '<span class="dash-result-line">' + esc(r.line) + '</span>' : '') + '</span>' +
+        '</button>').join('') : '<p class="fine dash-results-none">찾은 ' + (kind === 'hymn' ? '찬송가' : '교독문') + '가 없어요. 띄어쓰기 없이 몇 글자만 넣어 보세요.</p>') +
+    '</div>';
+  }
   function dashSubmit(kind) {
     const inp = $(kind === 'reading' ? '#dashInputReading' : '#dashInputHymn');
-    const num = parseNumList(inp ? inp.value : '')[0] || '';
-    if (!num) { showToast('번호를 입력해 주세요'); if (inp) inp.focus(); return; }
+    const raw = String(inp ? inp.value : '').trim();
+    if (raw && !/^\d{1,3}$/.test(raw)) {
+      state.dashQuery = { kind: kind, q: raw.slice(0, 40) };
+      renderDash();
+      const again = $(kind === 'reading' ? '#dashInputReading' : '#dashInputHymn');
+      if (again && !isNarrow()) again.focus();
+      return;
+    }
+    state.dashQuery = null;
+    const num = parseNumList(raw)[0] || '';
+    if (!num) { showToast('번호나 가사를 입력해 주세요'); if (inp) inp.focus(); return; }
     if (kind === 'hymn' && Number(num) > HYMN_MAX) { showToast('찬송가는 1~' + HYMN_MAX + '장입니다'); return; }
     if (inp) inp.value = '';
     openWorship(kind, num);
@@ -2465,7 +2529,7 @@
     }
     if (isHymn && item && item.lyrics && !item.example) body += '<div class="worship-text hymn-lyrics">' + renderLyrics(item.lyrics) + '</div>';
     if (!isHymn && item && item.text) {
-      const roleNames = { leader: '인도자', people: '회중', all: '모두', plain: '' };
+      const roleNames = { leader: '인도자', people: '회중', all: '다같이', plain: '' };
       body += '<div class="worship-text worship-reading">' + parseReadingLines(item.text).map(x =>
         '<div class="rr-line ' + x.role + '"><span class="rr-role">' + roleNames[x.role] + '</span><p class="rr-text">' + esc(x.text) + '</p></div>').join('') + '</div>';
     }
@@ -3264,9 +3328,12 @@
   function renderLyrics(text) {
     const t = String(text || '').trim();
     if (!t) return '';
-    return t.split(/\n\s*\n+/).map(stanza =>
-      '<p class="stanza">' + esc(stanza).split('\n').map(l => l.trim()).filter(Boolean).join('<br>') + '</p>'
-    ).join('');
+    return t.split(/\n\s*\n+/).map(stanza => {
+      const lines = stanza.split('\n').map(l => l.trim()).filter(Boolean);
+      let label = '';
+      if (lines.length > 1 && /^(\d{1,2}\s*절|후렴)$/.test(lines[0])) label = lines.shift();
+      return '<p class="stanza">' + (label ? '<span class="stanza-label">' + esc(label) + '</span>' : '') + lines.map(esc).join('<br>') + '</p>';
+    }).join('');
   }
 
   function hymnCardHTML(num) {
@@ -3398,7 +3465,7 @@
         '<div class="edit-actions"><button class="btn btn-soft btn-sm" data-action="reading-edit-cancel">취소</button><button class="btn btn-primary btn-sm" data-action="reading-save" data-number="' + esc(num) + '">' + icon('check') + ' 저장</button></div>' +
       '</div>';
     }
-    const roleNames = { leader: '인도자', people: '회중', all: '모두', plain: '' };
+    const roleNames = { leader: '인도자', people: '회중', all: '다같이', plain: '' };
     const photoHTML = renderPhotoGrid('reading', num, photos);
     const foot = '<div class="card-media-foot">' + photoFootHTML('reading', num, photos) + '</div>';
     if ((r && (r.text || r.title)) || photos.length) {
@@ -3684,7 +3751,7 @@
         '</div>' +
         '<form class="board-jump" id="boardJump"><input class="field-control" id="boardJumpInput" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="번호로 찾기 (예: ' + (pk === 'hymn' ? '305' : '13') + ')" aria-label="' + label + ' 번호로 찾기"><button type="submit" class="btn btn-soft btn-sm">이동</button></form>' +
       '</div>' +
-      (pk === 'hymn' && filled < stdMax ? '<div class="board-tip">' + icon('upload') + '<span>악보 <b>ZIP 파일</b>이나 <b>305.JPG</b>처럼 번호로 된 사진 파일이 있으면 한 번에 넣을 수 있어요. 여러 파일을 한꺼번에 고르세요.</span><button type="button" class="btn btn-primary btn-sm" data-action="score-import">악보 묶음 불러오기</button></div>' : '') +
+      (pk === 'hymn' && filled < stdMax ? '<div class="board-tip">' + icon('upload') + '<span><b>"예배 노트 링크용"</b> 가사 파일을 고르면 645장 가사가 한 번에 들어와요.</span><button type="button" class="btn btn-primary btn-sm" data-action="lyrics-import">가사 파일 불러오기</button></div>' : '') +
       '<div class="board-legend">' +
         '<span><i class="lg is-photo"></i>사진 있음</span><span><i class="lg is-text"></i>글만 있음</span><span><i class="lg is-empty"></i>비어 있음</span>' +
         '<span class="fine">빈 번호를 누르면 바로 사진을 찍어 그 번호로 저장합니다.</span>' +
@@ -3858,10 +3925,106 @@
     if (state.view === 'editor') renderViewer(true);
     updateNav();
   }
+  /* ---------- 가사·교독문 자료 파일 (이 기기에만 저장) ---------- */
+  function b64ToText(b64) {
+    const bin = atob(b64);
+    const u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8').decode(u8);
+  }
+  function parseLyricsPack(text) {
+    const found = { hymns: null, readings: null };
+    const take = obj => {
+      if (!obj || typeof obj !== 'object') return;
+      if (Array.isArray(obj.hymns) && !found.hymns) found.hymns = obj.hymns;
+      if (Array.isArray(obj.readings) && !found.readings) found.readings = obj.readings;
+    };
+    const trimmed = String(text || '').trim();
+    if (trimmed.charAt(0) === '{') { try { take(JSON.parse(trimmed)); } catch (e) {} }
+    const re = /data:application\/json;base64,([A-Za-z0-9+\/=]+)/g;
+    let m;
+    while ((m = re.exec(text))) {
+      const b = m[1];
+      let head = '';
+      try { head = atob(b.slice(0, 24)); } catch (e) { continue; }
+      if (!/^\s*\{\s*"(hymns|readings)"/.test(head)) continue;
+      try { take(JSON.parse(b64ToText(b))); } catch (e) {}
+    }
+    return found;
+  }
+  function packHymnRecord(x) {
+    const n = Number(x && x.number);
+    if (!Number.isInteger(n) || n < 1 || n > HYMN_MAX || !Array.isArray(x.stanzas)) return null;
+    const parts = [];
+    x.stanzas.forEach(st => {
+      if (!st || !Array.isArray(st.lines)) return;
+      const lines = st.lines.map(l => String(l == null ? '' : l).trim()).filter(Boolean).map(l => l.slice(0, 300));
+      if (!lines.length) return;
+      const label = st.label && /^(\d{1,2}\s*절|후렴)$/.test(String(st.label).trim()) ? String(st.label).trim() : '';
+      parts.push((label ? label + '\n' : '') + lines.join('\n'));
+    });
+    if (!parts.length) return null;
+    return { number: String(n), title: String(x.title || '').trim().slice(0, 80), lyrics: parts.join('\n\n'), example: false, source: 'pack', updatedAt: Date.now() };
+  }
+  function packReadingRecord(x) {
+    const n = Number(x && x.number);
+    if (!Number.isInteger(n) || n < 1 || n > 999 || !Array.isArray(x.lines)) return null;
+    const lines = x.lines.map(l => {
+      if (!l) return '';
+      const t = String(l.text == null ? '' : l.text).trim().slice(0, 600);
+      if (!t) return '';
+      const sp = String(l.speaker || '').trim();
+      const role = roleFromLabel(sp);
+      return (role === 'leader' ? '인도자: ' : role === 'people' ? '회중: ' : role === 'all' ? '다같이: ' : '') + t;
+    }).filter(Boolean);
+    if (!lines.length) return null;
+    return { number: String(n), title: String(x.title || '').trim().slice(0, 80), text: lines.join('\n'), example: false, source: 'pack', updatedAt: Date.now() };
+  }
+  function replaceableHymn(h) { return !h || h.example || h.source === 'pack' || !(h.lyrics || '').trim(); }
+  function replaceableReading(r) { return !r || r.example || r.source === 'pack' || !(r.text || '').trim() || String(r.text).indexOf(READING_SOURCE) !== -1; }
+  async function importLyricsFile(file) {
+    if (!file) return;
+    if (file.size > 40 * 1024 * 1024) { showToast('파일이 너무 커요 (40MB 이하)'); return; }
+    showToast('가사 파일을 읽는 중…');
+    let text = '';
+    try { text = await file.text(); } catch (e) { showToast('파일을 읽지 못했어요'); return; }
+    const pack = parseLyricsPack(text);
+    const hymnRecs = (pack.hymns || []).map(packHymnRecord).filter(Boolean);
+    const readRecs = (pack.readings || []).map(packReadingRecord).filter(Boolean);
+    if (!hymnRecs.length && !readRecs.length) {
+      openConfirm({ title: '가사를 찾지 못했어요', message: '이 파일에는 찬송가 가사나 교독문이 들어 있지 않아요. "예배 노트 링크용" 파일을 골라 주세요.', confirmText: '확인', onConfirm: () => {} });
+      return;
+    }
+    const nextHymns = Object.assign({}, state.hymns);
+    const nextReadings = Object.assign({}, state.readings);
+    let hAdd = 0, hKeep = 0, rAdd = 0, rKeep = 0;
+    hymnRecs.forEach(rec => { if (replaceableHymn(nextHymns[rec.number])) { nextHymns[rec.number] = rec; hAdd++; } else hKeep++; });
+    readRecs.forEach(rec => { if (replaceableReading(nextReadings[rec.number])) { nextReadings[rec.number] = rec; rAdd++; } else rKeep++; });
+    Object.keys(nextHymns).forEach(k => { if (nextHymns[k] && nextHymns[k].example) delete nextHymns[k]; });
+    if (readRecs.length) Object.keys(nextReadings).forEach(k => { const r = nextReadings[k]; if (r && r.supplement && replaceableReading(r)) delete nextReadings[k]; });
+    if (!saveJSON(K.hymns, nextHymns) || !saveJSON(K.readings, nextReadings)) { saveJSON(K.hymns, state.hymns); saveJSON(K.readings, state.readings); return; }
+    state.hymns = nextHymns; state.readings = nextReadings;
+    const scores = scoreTotal();
+    if (scores) await deleteAllScores(true);
+    if (els.toast) els.toast.classList.remove('show');
+    if (state.view === 'dash') renderDash();
+    if (state.view === 'library') renderLibrary();
+    if (state.view === 'editor') renderViewer(true);
+    updateNav();
+    const bits = [];
+    if (hymnRecs.length) bits.push('찬송가 가사 ' + hAdd + '장' + (hKeep ? ' (직접 고친 ' + hKeep + '장은 그대로 둠)' : ''));
+    if (readRecs.length) bits.push('교독문 ' + rAdd + '편' + (rKeep ? ' (직접 고친 ' + rKeep + '편은 그대로 둠)' : ''));
+    openConfirm({
+      title: '가사를 넣었어요',
+      message: bits.join(', ') + '을 이 기기에 저장했어요.' + (scores ? ' 필요 없어진 악보 사진 ' + scores + '장은 지워서 저장 공간을 비웠어요.' : '') + ' 인터넷이나 GitHub로는 보내지 않습니다.',
+      confirmText: '확인', cancelText: '닫기', onConfirm: () => {}
+    });
+  }
+
   function scoreTotal() {
     return Object.keys(state.photos.hymn || {}).filter(n => getPhotos('hymn', n).some(p => p.source === 'score')).length;
   }
-  async function deleteAllScores() {
+  async function deleteAllScores(quiet) {
     const ids = [];
     Object.keys(state.photos.hymn || {}).forEach(n => {
       const list = getPhotos('hymn', n);
@@ -3874,7 +4037,7 @@
     if (state.view === 'library') renderLibrary();
     if (state.view === 'editor') renderViewer(true);
     updateNav();
-    showToast('악보 ' + ids.length + '장을 지웠어요');
+    if (!quiet) showToast('악보 ' + ids.length + '장을 지웠어요');
   }
 
   /* ------------------------------------------------------------
@@ -4126,11 +4289,11 @@
       '</section>' +
 
       '<section class="modal-sec">' +
-        '<h3>' + icon('music') + ' 찬송가 악보 묶음</h3>' +
-        '<p>가지고 계신 악보 압축 파일(<b>ZIP</b>)이나 사진 파일을 이 기기로 불러옵니다. 파일 이름의 번호(예: <code>305.JPG</code>)로 찬송가 번호가 정해지고, <b>이 기기 안에만</b> 저장됩니다(인터넷·GitHub로 보내지 않음).</p>' +
-        '<p class="fine">지금 이 기기에 악보 ' + scoreTotal() + '장이 있어요. ZIP 여러 개를 한 번에 골라도 됩니다.</p>' +
+        '<h3>' + icon('music') + ' 찬송가 가사 · 교독문 자료 파일</h3>' +
+        '<p>"예배 노트 링크용" 파일을 고르면 새찬송가 가사 645장과 교독문 137편이 <b>이 기기 안에만</b> 저장됩니다(인터넷·GitHub로 보내지 않음). 직접 고친 가사는 덮어쓰지 않아요.</p>' +
+        '<p class="fine">지금 가사 ' + lyricsCount() + ' / ' + HYMN_MAX + '장, 교독문 ' + readingNumbersAvailable().length + '편' + (scoreTotal() ? ', 악보 사진 ' + scoreTotal() + '장' : '') + '이 있어요.</p>' +
         '<div class="modal-actions">' +
-          '<button class="btn btn-primary btn-sm" data-action="score-import">' + icon('upload') + ' 악보 묶음 불러오기</button>' +
+          '<button class="btn btn-primary btn-sm" data-action="lyrics-import">' + icon('upload') + ' 가사 파일 불러오기</button>' +
           (scoreTotal() ? '<button class="btn btn-soft btn-sm" data-action="score-delete-ask">' + icon('trash') + ' 불러온 악보 모두 지우기</button>' : '') +
         '</div>' +
       '</section>' +
@@ -4550,6 +4713,8 @@
         break;
       }
       case 'score-import': { const f = $('#scoreFileInput'); if (f) f.click(); break; }
+      case 'lyrics-import': { const f = $('#lyricsFileInput'); if (f) f.click(); break; }
+      case 'dash-search-clear': { state.dashQuery = null; renderDash(); break; }
       case 'score-delete-ask':
         openConfirm({ title: '불러온 악보를 모두 지울까요?', message: '이 기기에 불러온 악보 ' + scoreTotal() + '장을 지웁니다. 직접 찍은 사진과 가사는 그대로 남습니다.', confirmText: '모두 지우기', danger: true, onConfirm: () => { deleteAllScores(); } });
         break;
@@ -4914,6 +5079,7 @@
       }
       if (!t.id) return;
       if (t.id === 'scanApply') { const sc = state.scan; if (sc) sc.applyAuto = false; return; }
+      if (t.id === 'lyricsFileInput' && t.files && t.files[0]) { const f = t.files[0]; t.value = ''; closeModal(); importLyricsFile(f); return; }
       if (t.id === 'scoreFileInput' && t.files && t.files.length) { const fs = Array.from(t.files); t.value = ''; closeModal(); importScoreFiles(fs); return; }
       if (t.id === 'fileBackup' && t.files && t.files[0]) { const f = t.files[0]; t.value = ''; handleBackupFile(f); }
       else if (t.id === 'fileBible' && t.files && t.files[0]) { const f = t.files[0]; t.value = ''; handleBibleFile(f); }

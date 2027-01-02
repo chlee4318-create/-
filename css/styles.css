@@ -2552,3 +2552,23 @@ html.worship-open, html.worship-open body { overflow: hidden; }
 .editor-home .ic, .editor-save .ic { width: 16px; height: 16px; }
 .editor-save { gap: 6px; }
 @media (max-width: 640px) { .editor-home span { display: none; } }
+
+/* v12 — 가사 자료 파일 · 가사로 찾기 */
+.stanza-label { display: block; font-family: var(--font-sans); font-size: .62em; font-weight: 700; letter-spacing: .04em; color: var(--accent); margin-bottom: 2px; }
+.dash-import { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; padding: 12px 14px; border-radius: 14px; background: var(--surface-2, rgba(0,0,0,.04)); font-size: 14px; }
+.dash-import span { flex: 1 1 200px; }
+.dash-results { margin-top: 14px; display: flex; flex-direction: column; gap: 6px; max-height: 420px; overflow: auto; }
+.dash-results-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; margin-bottom: 4px; }
+.dash-result { display: flex; align-items: flex-start; gap: 12px; width: 100%; text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); color: inherit; font: inherit; cursor: pointer; }
+.dash-result:hover { border-color: var(--accent); }
+.dash-result-num { flex: 0 0 auto; min-width: 56px; font-size: 18px; color: var(--accent); }
+.dash-result-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dash-result-title { font-weight: 700; font-size: 16px; }
+.dash-result-line { font-size: 14px; opacity: .75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dash-results-none { padding: 8px 2px; }
+.dash-find-input::-webkit-search-cancel-button { display: none; }
+.worship-text.hymn-lyrics { border-top: 0; padding-top: 0; margin-top: 0; }
+.worship-text.hymn-lyrics .stanza { font-size: 30px; line-height: 1.75; margin-bottom: 1.1em; }
+.worship-reading .rr-text { font-size: 25px; line-height: 1.7; }
+.worship-reading .rr-role { font-size: 15px; }
+@media (max-width: 640px) { .worship-text.hymn-lyrics .stanza { font-size: 22px; } .worship-reading .rr-text { font-size: 20px; } }
